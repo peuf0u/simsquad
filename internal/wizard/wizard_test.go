@@ -83,7 +83,7 @@ func TestWriteStateFailsOnUnencodableAgentTable(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	state := wizardState{projectAgent: map[string]any{"bad": func() {}}}
+	state := wizardState{projectKept: keptSettings{agent: map[string]any{"bad": func() {}}}}
 	if _, err := writeState(dir, state, true); err == nil || !strings.Contains(err.Error(), "[agent]") {
 		t.Fatalf("writeState err = %v, want an [agent] encode error", err)
 	}
@@ -275,6 +275,57 @@ worker_model = "my-model"
 	local := readTestFile(t, filepath.Join(dir, "simsquad.local.toml"))
 	if !strings.Contains(local, `worker_model = "my-model"`) || strings.Contains(local, "team-model") {
 		t.Fatalf("simsquad.local.toml [agent] not preserved as-is:\n%s", local)
+	}
+}
+
+// TestRunEquipWizardPreservesBiometrics: equip has no field for
+// [project].biometrics but rewrites both files, so it must carry the key,
+// true or false, back into the file that set it. A local false overriding
+// a committed true must survive, or the save turns biometrics back on.
+func TestRunEquipWizardPreservesBiometrics(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name          string
+		project       string
+		local         string
+		want          bool
+		wantInProject string
+		wantInLocal   string
+	}{
+		{"project true", "biometrics = true\n", "", true, "biometrics = true", ""},
+		{"local true", "", "biometrics = true\n", true, "", "biometrics = true"},
+		{"local false over project true", "biometrics = true\n", "biometrics = false\n", false,
+			"biometrics = true", "biometrics = false"},
+		{"unset", "", "", false, "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, "simsquad.toml"), "[project]\nios_scheme = \"MyApp\"\n"+c.project)
+			writeFile(t, filepath.Join(dir, "simsquad.local.toml"), "[project]\nios_repo = \".\"\n"+c.local)
+
+			if _, err := RunEquipWizard(Options{
+				CWD:    dir,
+				AddIOS: []contract.IosSpec{{Device: "iPhone 17", Runtime: "iOS 26.4", Count: 1}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Biometrics() != c.want {
+				t.Errorf("Biometrics() = %v after save, want %v", cfg.Biometrics(), c.want)
+			}
+			for file, want := range map[string]string{"simsquad.toml": c.wantInProject, "simsquad.local.toml": c.wantInLocal} {
+				got := readTestFile(t, filepath.Join(dir, file))
+				if want == "" && strings.Contains(got, "biometrics") || want != "" && !strings.Contains(got, want) {
+					t.Errorf("%s = %q, want biometrics line %q", file, got, want)
+				}
+			}
+		})
 	}
 }
 

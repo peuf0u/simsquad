@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"os"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/peuf0u/simsquad/internal/contract"
 	"github.com/peuf0u/simsquad/internal/ios"
 	"github.com/peuf0u/simsquad/internal/progress"
-	"github.com/peuf0u/simsquad/internal/state"
 )
 
 func newResetCmd() *cobra.Command {
@@ -42,65 +40,19 @@ func newResetCmd() *cobra.Command {
 	return cmd
 }
 
-type resetFailure struct {
-	ID    string `json:"id"`
-	Error string `json:"error"`
-}
-
 func runReset(cmd *cobra.Command, name string, only []string) error {
-	if name == "" {
-		return errors.New("reset: --name is required")
-	}
-	name = canonName(name)
-
-	entry, ok, err := state.FindSquad(name)
+	rec, devices, err := readySquadDevices("reset", name, only)
 	if err != nil {
-		return fmt.Errorf("reset: lookup squad: %w", err)
-	}
-	if !ok {
-		return fmt.Errorf("reset: no squad named %q", name)
-	}
-	rec, err := state.LoadRecord(entry.Name)
-	if err != nil {
-		return fmt.Errorf("reset: load record %s: %w", entry.Name, err)
-	}
-	if rec == nil {
-		return fmt.Errorf("reset: no state file for squad %s", entry.Name)
-	}
-
-	// Validate any explicit --device ids against the squad up front, so a typo
-	// fails loudly instead of silently resetting nothing.
-	want := map[string]bool{}
-	for _, id := range only {
-		want[id] = true
-	}
-	if len(want) > 0 {
-		known := map[string]bool{}
-		for _, dev := range rec.Devices {
-			known[dev.UDID] = true
-		}
-		for _, id := range only {
-			if !known[id] {
-				return fmt.Errorf("reset: device %q is not in squad %s", id, entry.Name)
-			}
-		}
+		return err
 	}
 
 	logger := progress.New()
 	defer logger.Close()
 
 	resetIDs := []string{}
-	var failures []resetFailure
-	matched := 0
+	var failures []deviceFailure
 
-	for _, dev := range rec.Devices {
-		if dev.Status != contract.StatusReady || dev.UDID == "" {
-			continue
-		}
-		if len(want) > 0 && !want[dev.UDID] {
-			continue
-		}
-		matched++
+	for _, dev := range devices {
 		done := logger.Step("reset", progress.F("id", dev.UDID), progress.F("platform", string(dev.Platform)))
 		var rerr error
 		switch dev.Platform {
@@ -118,18 +70,14 @@ func runReset(cmd *cobra.Command, name string, only []string) error {
 		}
 		done(rerr)
 		if rerr != nil {
-			failures = append(failures, resetFailure{ID: dev.UDID, Error: rerr.Error()})
+			failures = append(failures, deviceFailure{ID: dev.UDID, Error: rerr.Error()})
 			continue
 		}
 		resetIDs = append(resetIDs, dev.UDID)
 	}
-
-	if matched == 0 {
-		return fmt.Errorf("reset: squad %s has no ready devices to reset", entry.Name)
-	}
 	logger.Close()
 
-	out := map[string]any{"name": entry.Name, "reset": resetIDs}
+	out := map[string]any{"name": rec.Name, "reset": resetIDs}
 	if len(failures) > 0 {
 		out["errors"] = failures
 	}

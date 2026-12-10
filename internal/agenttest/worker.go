@@ -124,7 +124,7 @@ func RunWorker(ctx context.Context, w Worker) (string, error) {
 			_ = redactor.Flush()
 		}
 	}
-	// Own process group, so a kill reaches every idb/simctl/adb process the
+	// Own process group, so a kill reaches every mobilecli/simctl/adb process the
 	// worker started, not just its top process.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 

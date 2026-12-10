@@ -46,6 +46,7 @@ func NewRootCmd() *cobra.Command {
 		newSetContextCmd(),
 		newSetEnvCmd(),
 		newResetCmd(),
+		newBiometricsCmd(),
 		newRunCmd(),
 		newSkillCmd(),
 	)

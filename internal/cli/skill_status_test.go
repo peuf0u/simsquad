@@ -86,7 +86,7 @@ func exitCode(err error) int {
 
 func TestSkillStatusNoSkillsInstalled(t *testing.T) {
 	newAppRepo(t)
-	withMobilecli(t, "1.0.13")
+	withMobilecli(t, "1.0.27")
 
 	got, err := skillStatus(t)
 	if exitCode(err) != 0 {
@@ -115,7 +115,7 @@ func TestSkillStatusContractComparison(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := newAppRepo(t)
-			withMobilecli(t, "1.0.13")
+			withMobilecli(t, "1.0.27")
 			mustInstall(t)
 			if tc.contract != skills.Contract {
 				setInstalledContract(t, repo, tc.contract)
@@ -142,7 +142,7 @@ func TestSkillStatusContractComparison(t *testing.T) {
 	}
 	t.Run("older warning says to re-run skill install", func(t *testing.T) {
 		repo := newAppRepo(t)
-		withMobilecli(t, "1.0.13")
+		withMobilecli(t, "1.0.27")
 		mustInstall(t)
 		setInstalledContract(t, repo, skills.Contract-1)
 		got, _ := skillStatus(t)
@@ -174,7 +174,7 @@ func TestSkillStatusDamagedSkills(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := newAppRepo(t)
-			withMobilecli(t, "1.0.13")
+			withMobilecli(t, "1.0.27")
 			mustInstall(t)
 			tc.damage(t, filepath.Join(repo, skills.DefaultDir, "simsquad-test", "worker.md"))
 
@@ -199,9 +199,10 @@ func TestSkillStatusMobilecli(t *testing.T) {
 		wantMeets bool
 	}{
 		{"missing", "", false, false},
-		{"older", "1.0.12", true, false},
+		{"older", "1.0.26", true, false},
+		{"older patch beats lexical order", "1.0.3", true, false},
 		{"older minor beats lexical order", "0.10.99", true, false},
-		{"matching", "1.0.13", true, true},
+		{"matching", "1.0.27", true, true},
 		{"newer", "1.2.0", true, true},
 	}
 	for _, tc := range cases {
@@ -221,8 +222,8 @@ func TestSkillStatusMobilecli(t *testing.T) {
 			if m.Version != tc.version {
 				t.Errorf("version = %q, want %q", m.Version, tc.version)
 			}
-			if m.Minimum != "1.0.13" {
-				t.Errorf("minimum = %q, want 1.0.13", m.Minimum)
+			if m.Minimum != "1.0.27" {
+				t.Errorf("minimum = %q, want 1.0.27", m.Minimum)
 			}
 		})
 	}
@@ -234,7 +235,7 @@ func TestSkillStatusRootsAtConfigDir(t *testing.T) {
 	mobile := filepath.Join(newBareDir(t), "mobile")
 	writeTestFile(t, filepath.Join(mobile, "simsquad.toml"), equipIOSOnly)
 	t.Chdir(mobile)
-	withMobilecli(t, "1.0.13")
+	withMobilecli(t, "1.0.27")
 	mustInstall(t)
 	if err := os.MkdirAll(filepath.Join(mobile, "src"), 0o755); err != nil {
 		t.Fatal(err)
@@ -254,7 +255,7 @@ func TestSkillStatusRootsAtConfigDir(t *testing.T) {
 // means no skills root, reported as not installed with the equip hint.
 func TestSkillStatusWithoutConfig(t *testing.T) {
 	newBareDir(t)
-	withMobilecli(t, "1.0.13")
+	withMobilecli(t, "1.0.27")
 
 	got, err := skillStatus(t)
 	if exitCode(err) != 0 {
@@ -266,7 +267,7 @@ func TestSkillStatusWithoutConfig(t *testing.T) {
 	if !strings.Contains(got.Warning, "run `simsquad equip` first") {
 		t.Errorf("warning = %q, want the equip hint", got.Warning)
 	}
-	if got.BinaryContract != skills.Contract || got.Mobilecli.Minimum != "1.0.13" {
+	if got.BinaryContract != skills.Contract || got.Mobilecli.Minimum != "1.0.27" {
 		t.Errorf("binary_contract=%d mobilecli=%+v, want the full status", got.BinaryContract, got.Mobilecli)
 	}
 }

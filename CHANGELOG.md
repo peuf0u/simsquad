@@ -6,6 +6,67 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Fake Face ID, Touch ID and fingerprints, for apps with a biometric
+  login.** `deploy --biometrics` (or `biometrics = true` under `[project]`)
+  enrolls a face or finger on every simulator and emulator. The new
+  `simsquad biometrics match|fail --name X --device ID` answers the app's
+  prompt as the enrolled user or as someone else, and
+  `simsquad biometrics enroll` covers a squad deployed without it. On
+  Android, enrolling sets the screen lock to PIN `1111` (Android requires
+  one) and keeps the screen on. Deploy unlocks an emulator with a
+  fingerprint enrolled that comes up locked after a cold boot, before
+  installing; other emulators' locks are left alone.
+- **`simsquad-test` workers can answer biometric prompts.** The worker
+  skill says when to run `simsquad biometrics match` or `fail`, and
+  `skill install` allows those two for Claude Code and Codex workers, not
+  `enroll`. The skill contract is now 5: run
+  `simsquad skill install` again.
+
+### Changed
+
+- **`deploy` readies mobilecli's iOS agent.** When mobilecli 1.0.27 or
+  newer is on PATH, deploy installs its agent on every ready simulator and
+  reads the screen once to start it. Each worker used to pay that on its
+  first command: on Xcode 27.2 about 50 s to install and 35 s for the
+  first read. A failure only warns: a worker installs the agent itself
+  when mobilecli says it's missing (issue #43). Without mobilecli, or with
+  an older one, deploy skips the step.
+- **`deploy --window` opens iOS devices in Device Hub.** Xcode 27 replaced
+  Simulator.app with Device Hub, so `open -a Simulator` failed and every
+  device only got a warning. simsquad now opens
+  `devices://device/open?id=<udid>`. On an older Xcode, without Device Hub,
+  `--window` warns and the devices stay headless. Device Hub shows iOS 17+
+  simulators.
+- **mobilecli 1.0.27 or newer.** On iOS 27 simulators mobilecli 1.0.13
+  installs its agent, but `dump ui` and `screenshot` never return.
+  `skill status` now reports 1.0.27 as the minimum, and the Homebrew tap
+  installs it. The `simsquad-test` worker now runs
+  `mobilecli agent install` when a fresh simulator reports that the agent
+  isn't installed: mobilecli doesn't reliably install it on first use
+  (issue #43).
+- **The installd wait gives up after 45 s instead of 15 s.** On Xcode 27.2
+  installd registers 9–13 s after boot with only two sims booting, so
+  bigger squads logged `installd-wait-timeout` for devices that ended up
+  ready. The install runs either way; only the warning moved.
+
+### Removed
+
+- **idb is no longer needed.** It was used only to wipe the app's
+  `Documents`, `Library` and `tmp` folders after install and on `reset`.
+  simsquad now finds the app's data folder with
+  `simctl get_app_container` and deletes them itself.
+
+### Fixed
+
+- **Runtimes are picked by device type.** Xcode 27.2 installs two runtimes
+  named "iOS 27.2": a generic one and one that runs only the iPhone Duo. A
+  device spec of `iOS 27.2` now resolves to the runtime that runs the spec's
+  device, whatever order simctl lists them in (simctl itself picks the
+  iPhone Duo one, and creating any other device fails with "Incompatible
+  device"). `equip` lists such runtimes once.
+
 ## [0.6.0] - 2026-11-24
 
 ### Added

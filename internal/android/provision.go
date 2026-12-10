@@ -322,6 +322,7 @@ func bootReused(dev *contract.Device, window bool, logger *progress.Logger) erro
 	}
 	dev.EmulatorPID = cmd.Process.Pid
 	dev.Window = window
+	unlockEnrolled(dev.UDID, logger)
 	return nil
 }
 

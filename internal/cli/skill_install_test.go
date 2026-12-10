@@ -114,7 +114,7 @@ func TestSkillInstallWritesBothSkillsAndLinksClaude(t *testing.T) {
 	if got.Version != "9.9.9" {
 		t.Errorf("version = %q, want 9.9.9", got.Version)
 	}
-	if got.Contract != 4 {
+	if got.Contract != 5 {
 		t.Errorf("contract = %d, want 4", got.Contract)
 	}
 	for _, skill := range []string{"simsquad", "simsquad-test"} {
@@ -122,7 +122,7 @@ func TestSkillInstallWritesBothSkillsAndLinksClaude(t *testing.T) {
 		if !strings.HasPrefix(body, "---\nname: "+skill+"\n") {
 			t.Errorf("%s SKILL.md lacks frontmatter naming it:\n%s", skill, body)
 		}
-		for _, want := range []string{"simsquad 9.9.9", "skill contract 4", "qa/README.md"} {
+		for _, want := range []string{"simsquad 9.9.9", "skill contract 5", "qa/README.md"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s SKILL.md header lacks %q", skill, want)
 			}
@@ -225,6 +225,8 @@ func TestSkillInstallWritesWorkerPermissionsForClaudeAndCodex(t *testing.T) {
 		"Bash(simsquad reset:*)",
 		"Bash(simsquad run validate:*)",
 		"Bash(simsquad devices:*)",
+		"Bash(simsquad biometrics match:*)",
+		"Bash(simsquad biometrics fail:*)",
 		"Edit(.simsquad/runs/**)",
 	}
 	if strings.Join(settings.Permissions.Allow, "|") != strings.Join(wantAllow, "|") {
@@ -237,13 +239,15 @@ func TestSkillInstallWritesWorkerPermissionsForClaudeAndCodex(t *testing.T) {
 		`prefix_rule(pattern = ["simsquad", "reset"], decision = "allow")`,
 		`prefix_rule(pattern = ["simsquad", "run", "validate"], decision = "allow")`,
 		`prefix_rule(pattern = ["simsquad", "devices"], decision = "allow")`,
+		`prefix_rule(pattern = ["simsquad", "biometrics", "match"], decision = "allow")`,
+		`prefix_rule(pattern = ["simsquad", "biometrics", "fail"], decision = "allow")`,
 	} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("codex rules lack %s:\n%s", want, rules)
 		}
 	}
-	if n := strings.Count(rules, "prefix_rule("); n != 4 {
-		t.Errorf("codex rules allow %d commands, want only mobilecli, simsquad reset, simsquad run validate and simsquad devices:\n%s", n, rules)
+	if n := strings.Count(rules, "prefix_rule("); n != 6 {
+		t.Errorf("codex rules allow %d commands, want only mobilecli, simsquad reset, simsquad run validate, simsquad devices and simsquad biometrics match and fail:\n%s", n, rules)
 	}
 	for _, want := range []string{".claude/settings.json", ".codex/rules/simsquad.rules"} {
 		if !contains(got.Files, want) {

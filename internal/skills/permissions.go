@@ -11,9 +11,11 @@ import (
 
 // Headless workers can't answer permission prompts, so a prompt stalls them
 // until their deadline. Install grants the minimum a worker needs, and
-// nothing more: running mobilecli, the three simsquad commands worker.md
-// runs (reset, run validate, and devices to fetch a secret's value), and
-// writing its results under .simsquad/runs/.
+// nothing more: running mobilecli, the simsquad commands worker.md runs
+// (reset, run validate, devices to fetch a secret's value, and biometrics
+// match and fail to answer a biometric prompt; not biometrics enroll, which
+// sets an Android screen lock), and writing its results under
+// .simsquad/runs/.
 
 // ClaudeSettingsFile is the shared Claude Code project settings file. It
 // belongs to the team, so Install merges its entries in rather than owning
@@ -32,6 +34,8 @@ var ClaudeAllow = []string{
 	"Bash(simsquad reset:*)",
 	"Bash(simsquad run validate:*)",
 	"Bash(simsquad devices:*)",
+	"Bash(simsquad biometrics match:*)",
+	"Bash(simsquad biometrics fail:*)",
 	"Edit(.simsquad/runs/**)",
 }
 
@@ -46,6 +50,8 @@ prefix_rule(pattern = ["mobilecli"], decision = "allow")
 prefix_rule(pattern = ["simsquad", "reset"], decision = "allow")
 prefix_rule(pattern = ["simsquad", "run", "validate"], decision = "allow")
 prefix_rule(pattern = ["simsquad", "devices"], decision = "allow")
+prefix_rule(pattern = ["simsquad", "biometrics", "match"], decision = "allow")
+prefix_rule(pattern = ["simsquad", "biometrics", "fail"], decision = "allow")
 `
 
 func (in *installer) planCodexRules() error {

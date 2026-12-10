@@ -74,12 +74,22 @@ type wizardState struct {
 	androidSpec []contract.AndroidSpec
 	// deviceSets are the named device sets, sorted by name.
 	deviceSets []deviceSet
-	// projectAgent / localAgent are the raw [agent] tables of each file.
-	// The wizard doesn't edit them, but it rewrites both files wholesale, so
-	// it carries each table back into the file it came from (a local
-	// worker_model must not leak into the committed simsquad.toml).
-	projectAgent map[string]any
-	localAgent   map[string]any
+	// projectKept / localKept are each file's settings the wizard doesn't
+	// edit. It rewrites both files wholesale, so it writes each back into
+	// the file it came from (a local worker_model must not leak into the
+	// committed simsquad.toml).
+	projectKept keptSettings
+	localKept   keptSettings
+}
+
+// keptSettings are one config file's settings the wizard carries through a
+// save without editing them.
+type keptSettings struct {
+	// agent is the raw [agent] table.
+	agent map[string]any
+	// biometrics is [project].biometrics, nil when the file doesn't set
+	// it. A local false that overrides a committed true must survive.
+	biometrics *bool
 }
 
 var dottedAndroidImageRx = regexp.MustCompile(`;android-\d+\.\d+;`)
@@ -200,27 +210,39 @@ func loadState(configDir string, hasConfig bool) (wizardState, error) {
 	state.iosSpecs = cfg.IOSSpecs()
 	state.androidSpec = cfg.AndroidSpecs()
 	state.deviceSets = loadDeviceSets(cfg)
-	if state.projectAgent, err = readAgentTable(filepath.Join(configDir, config.ProjectFile)); err != nil {
+	if state.projectKept, err = readKeptSettings(filepath.Join(configDir, config.ProjectFile)); err != nil {
 		return wizardState{}, err
 	}
-	if state.localAgent, err = readAgentTable(filepath.Join(configDir, config.LocalFile)); err != nil {
+	if state.localKept, err = readKeptSettings(filepath.Join(configDir, config.LocalFile)); err != nil {
 		return wizardState{}, err
 	}
 	return state, nil
 }
 
-// readAgentTable returns the [agent] table of one TOML file, or nil when the
-// file or the table is absent.
-func readAgentTable(path string) (map[string]any, error) {
+// readKeptSettings reads the settings of one TOML file the wizard doesn't
+// edit. A missing file has none.
+func readKeptSettings(path string) (keptSettings, error) {
 	var doc map[string]any
 	if _, err := toml.DecodeFile(path, &doc); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return keptSettings{}, nil
 		}
-		return nil, fmt.Errorf("equip: parse %s: %w", filepath.Base(path), err)
+		return keptSettings{}, fmt.Errorf("equip: parse %s: %w", filepath.Base(path), err)
 	}
-	agent, _ := doc["agent"].(map[string]any)
-	return agent, nil
+	var kept keptSettings
+	kept.agent, _ = doc["agent"].(map[string]any)
+	project, _ := doc["project"].(map[string]any)
+	if b, ok := project["biometrics"].(bool); ok {
+		kept.biometrics = &b
+	}
+	return kept, nil
+}
+
+// writeBiometrics writes a kept [project].biometrics line, if the file had one.
+func writeBiometrics(b *strings.Builder, biometrics *bool) {
+	if biometrics != nil {
+		b.WriteString("biometrics = " + strconv.FormatBool(*biometrics) + "\n")
+	}
 }
 
 // renderAgentTable encodes a preserved [agent] table, preceded by a blank
@@ -596,9 +618,10 @@ func renderProjectTOML(state wizardState) (string, error) {
 	b.WriteString("[project]\n")
 	b.WriteString("ios_scheme = " + tomlQuote(state.iosScheme) + "\n")
 	b.WriteString("android_gradle_task = " + tomlQuote(state.gradleTask) + "\n")
+	writeBiometrics(&b, state.projectKept.biometrics)
 	shared, _ := splitContext(state)
 	renderStringTable(&b, "context", shared)
-	agent, err := renderAgentTable(state.projectAgent)
+	agent, err := renderAgentTable(state.projectKept.agent)
 	if err != nil {
 		return "", err
 	}
@@ -633,10 +656,11 @@ func renderLocalTOML(state wizardState) (string, error) {
 	b.WriteString("[project]\n")
 	b.WriteString("ios_repo = " + tomlQuote(state.iosRepo) + "\n")
 	b.WriteString("android_repo = " + tomlQuote(state.androidRepo) + "\n")
+	writeBiometrics(&b, state.localKept.biometrics)
 	_, local := splitContext(state)
 	renderStringTable(&b, "context", local)
 	renderStringTable(&b, "secrets", state.secrets)
-	agent, err := renderAgentTable(state.localAgent)
+	agent, err := renderAgentTable(state.localKept.agent)
 	if err != nil {
 		return "", err
 	}

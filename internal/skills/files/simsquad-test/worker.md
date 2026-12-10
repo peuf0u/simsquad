@@ -68,6 +68,25 @@ text` and keep it out of everything you write: never put it in `log.md`,
 ("typed `password`"). Run the command exactly as shown, without `--out`
 or a redirect, so the value never lands in a file.
 
+## Biometric prompts
+
+When a step needs Face ID, Touch ID or a fingerprint, wait until the app's
+prompt is in the dump, then answer it:
+
+```sh
+simsquad biometrics match --name "$SQUAD" --device "$DEVICE"
+simsquad biometrics fail --name "$SQUAD" --device "$DEVICE"
+```
+
+`match` passes as the enrolled user, `fail` as someone else. Dump the
+screen again to see the app's answer. A freshly booted iOS simulator can
+miss or fail its first Face ID check: when the prompt is still there,
+answer once more, and when the app reports a failure after `match`,
+repeat the step once before you call it a bug. When the command says no face or
+finger is enrolled, the squad was deployed without biometrics: the
+scenario is `blocked`, and its `observation` says so. On Android, five
+failures in a row lock biometrics for 30 seconds.
+
 ## Your tools
 
 The shell, for `simsquad` and `mobilecli` only, plus writing your files.
@@ -91,8 +110,10 @@ mobilecli apps launch --device "$MOBILE" "$BUNDLE"
 - `io text` types into the focused field.
 - Look at a screenshot when the dump alone leaves you unsure.
 
-Your device's squad, app and other devices belong to the test run: install,
-deploy and dismiss stay with the orchestrator.
+Your device's squad, app and other devices belong to the test run:
+installing the app, deploy and dismiss stay with the orchestrator.
+mobilecli's own agent is yours to install when mobilecli asks for it (see
+"iOS quirks").
 
 ## Scenarios
 
@@ -191,9 +212,11 @@ true.
 
 ## iOS quirks
 
-- The first mobilecli command on a simulator installs mobilecli's helper
-  app and starts its agent, which takes a few seconds and needs network.
-  A slow first dump is expected.
+- Deploy installs and starts mobilecli's agent on each simulator. If a
+  mobilecli command still fails with "agent is not installed", run the
+  `mobilecli agent install --device "$MOBILE"` it names, once (up to a
+  minute, needs network), then repeat the command. The first dump after
+  that can take half a minute.
 - A "Save Password?" sheet after entering credentials belongs to iOS: tap
   its "Not Now" button and continue.
 - The keyboard can cover fields and buttons. Dismiss it (tap outside the
@@ -210,5 +233,7 @@ true.
   the dump like app elements. Answer permission requests the way the
   scenario needs and say so in `log.md`.
 - `io button BACK` is the system back button.
+- A lock screen asking for a PIN appears only on a squad with biometrics:
+  the PIN is `1111`.
 - The keyboard can cover fields and buttons. Press `BACK` once to hide it
   before concluding that something is missing.

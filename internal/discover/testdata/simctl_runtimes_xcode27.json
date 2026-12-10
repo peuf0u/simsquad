@@ -1,0 +1,73 @@
+{
+  "runtimes": [
+    {
+      "bundlePath": "/Library/Developer/CoreSimulator/Volumes/iOS_24B91016s/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 27.2.simruntime",
+      "buildversion": "24B91016s",
+      "platform": "iOS",
+      "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4",
+      "version": "27.2",
+      "isInternal": false,
+      "isAvailable": true,
+      "name": "iOS 27.2",
+      "supportedDeviceTypes": [
+        {
+          "name": "iPhone Duo",
+          "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo",
+          "productFamily": "iPhone"
+        }
+      ]
+    },
+    {
+      "bundlePath": "/Library/Developer/CoreSimulator/Volumes/iOS_24B8117/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 27.2.simruntime",
+      "buildversion": "24B8117",
+      "platform": "iOS",
+      "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+      "version": "27.2",
+      "isInternal": false,
+      "isAvailable": true,
+      "name": "iOS 27.2",
+      "supportedDeviceTypes": [
+        {
+          "name": "iPhone 18 Pro",
+          "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro",
+          "productFamily": "iPhone"
+        },
+        {
+          "name": "iPhone 17",
+          "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
+          "productFamily": "iPhone"
+        },
+        {
+          "name": "iPad Pro 11-inch (M5)",
+          "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB",
+          "productFamily": "iPad"
+        }
+      ]
+    },
+    {
+      "bundlePath": "/missing.simruntime",
+      "platform": "iOS",
+      "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
+      "version": "26.5",
+      "isAvailable": false,
+      "name": "iOS 26.5"
+    },
+    {
+      "bundlePath": "/Library/Developer/CoreSimulator/Volumes/iOS_23F73/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.5.simruntime",
+      "buildversion": "23F73",
+      "platform": "iOS",
+      "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
+      "version": "26.5",
+      "isInternal": false,
+      "isAvailable": true,
+      "name": "iOS 26.5",
+      "supportedDeviceTypes": [
+        {
+          "name": "iPhone 17",
+          "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
+          "productFamily": "iPhone"
+        }
+      ]
+    }
+  ]
+}

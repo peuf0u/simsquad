@@ -107,17 +107,30 @@ func parseIosRuntimes(raw []byte) []IosRuntime {
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return nil
 	}
+	// Runtimes that share a name (a generic iOS 27.2 and a device-specific
+	// one) collapse into one entry: the wizard stores the name, and
+	// ResolveRuntimeIdentifier picks the runtime that runs the spec's device.
+	// An available runtime wins over an unavailable one of the same name.
 	out := make([]IosRuntime, 0, len(data.Runtimes))
+	byName := map[string]int{}
 	for _, rt := range data.Runtimes {
 		if !strings.Contains(rt.Identifier, "SimRuntime.iOS") {
 			continue
 		}
-		out = append(out, IosRuntime{
+		r := IosRuntime{
 			Identifier: rt.Identifier,
 			Version:    rt.Version,
 			Name:       rt.Name,
 			Available:  rt.IsAvailable,
-		})
+		}
+		if i, ok := byName[r.Name]; ok {
+			if r.Available && !out[i].Available {
+				out[i] = r
+			}
+			continue
+		}
+		byName[r.Name] = len(out)
+		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return versionKey(out[i].Version) > versionKey(out[j].Version)
@@ -149,14 +162,19 @@ func versionKey(v string) int64 {
 }
 
 // ResolveRuntimeIdentifier converts any runtime form (name, version, short id,
-// full id) to the full com.apple.CoreSimulator.SimRuntime.iOS-N-N identifier.
+// full id) to the full com.apple.CoreSimulator.SimRuntime.iOS-N-N identifier
+// of a runtime that can run deviceType (a SimDeviceType identifier or a
+// device name; empty when unknown).
 //
-// Landmine: simctl create rejects short forms like "iOS 26.4" but accepts the
-// full identifier. This makes config files tolerant of either format — the
-// lookup happens once at create time, not on every resolver call. Returns
-// value unchanged if no match is found, so callers always have something
-// usable to feed to simctl (and surface the real error from simctl itself).
-func ResolveRuntimeIdentifier(value string) string {
+// Landmine: a name or version can match more than one runtime. Xcode 27.2
+// installs a generic iOS-27-2 runtime and a device-specific
+// iOS-27-2-iPhone19-4 that runs only the iPhone Duo, both named "iOS 27.2".
+// simctl create accepts "iOS 27.2" but picks the iPhone Duo runtime, so
+// creating an iPhone 17 fails with "Incompatible device". Matching on the
+// device type picks the right one whatever order simctl lists them in.
+// Returns value unchanged if no runtime matches, so callers always have
+// something to feed to simctl (and surface the real error from simctl itself).
+func ResolveRuntimeIdentifier(value, deviceType string) string {
 	if strings.Contains(value, "SimRuntime") {
 		return value
 	}
@@ -164,40 +182,76 @@ func ResolveRuntimeIdentifier(value string) string {
 	if err != nil || r.Code != 0 {
 		return value
 	}
-	return resolveRuntimeIdentifierFrom([]byte(r.Stdout), value)
+	return resolveRuntimeIdentifierFrom([]byte(r.Stdout), value, deviceType)
 }
 
-func resolveRuntimeIdentifierFrom(raw []byte, value string) string {
+func resolveRuntimeIdentifierFrom(raw []byte, value, deviceType string) string {
 	var data struct {
 		Runtimes []struct {
-			Identifier  string `json:"identifier"`
-			Version     string `json:"version"`
-			Name        string `json:"name"`
-			IsAvailable bool   `json:"isAvailable"`
+			Identifier           string `json:"identifier"`
+			Version              string `json:"version"`
+			Name                 string `json:"name"`
+			IsAvailable          bool   `json:"isAvailable"`
+			SupportedDeviceTypes []struct {
+				Identifier string `json:"identifier"`
+				Name       string `json:"name"`
+			} `json:"supportedDeviceTypes"`
 		} `json:"runtimes"`
 	}
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return value
 	}
-	type cand struct{ id, name, version string }
+	type cand struct {
+		id, name, version string
+		runsDevice        bool
+		deviceCount       int
+	}
 	var candidates []cand
 	for _, rt := range data.Runtimes {
 		if !rt.IsAvailable || !strings.Contains(rt.Identifier, "iOS") {
 			continue
 		}
-		candidates = append(candidates, cand{rt.Identifier, rt.Name, rt.Version})
+		c := cand{id: rt.Identifier, name: rt.Name, version: rt.Version,
+			deviceCount: len(rt.SupportedDeviceTypes)}
+		for _, dt := range rt.SupportedDeviceTypes {
+			if deviceType != "" && (deviceType == dt.Identifier || deviceType == dt.Name) {
+				c.runsDevice = true
+			}
+		}
+		candidates = append(candidates, c)
 	}
+	var matches []cand
 	for _, c := range candidates {
 		if value == c.id || value == c.name || value == c.version {
-			return c.id
+			matches = append(matches, c)
 		}
 	}
-	for _, c := range candidates {
-		if strings.HasSuffix(c.id, value) {
-			return c.id
+	if len(matches) == 0 {
+		for _, c := range candidates {
+			if strings.HasSuffix(c.id, value) {
+				matches = append(matches, c)
+			}
 		}
 	}
-	return value
+	if len(matches) == 0 {
+		return value
+	}
+	// Prefer a runtime that runs the device. Without one (device unknown, or
+	// no match runs it), take the runtime that runs the most device types:
+	// the generic runtime, not a single-device one.
+	best := matches[0]
+	for _, c := range matches[1:] {
+		if c.runsDevice != best.runsDevice {
+			if c.runsDevice {
+				best = c
+			}
+			continue
+		}
+		if c.deviceCount > best.deviceCount {
+			best = c
+		}
+	}
+	return best.id
 }
 
 // ResolveDeviceTypeIdentifier converts any device-type form to the full

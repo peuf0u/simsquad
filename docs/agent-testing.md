@@ -48,7 +48,7 @@ page differ, this page and the README describe the current behaviour.
 | `.agents/skills/simsquad/` | The everyday skill: deploying, listing devices, resetting, dismissing |
 | `.agents/skills/simsquad-test/` | The test-run procedure (`SKILL.md`) and the worker instructions (`worker.md`) |
 | `.claude/skills/<skill>` | Links for Claude Code |
-| `.claude/settings.json` | Permissions merged in: `mobilecli`, `simsquad reset`, `simsquad run validate`, edits under `.simsquad/runs/` |
+| `.claude/settings.json` | Permissions merged in: `mobilecli`, `simsquad reset`, `simsquad run validate`, `simsquad devices`, `simsquad biometrics match` and `fail`, edits under `.simsquad/runs/` |
 | `.codex/rules/simsquad.rules` | The same command allowances for Codex |
 | `.gitignore` | A `.simsquad/` line (drafts and run folders stay local) |
 | `qa/README.md` | The app notes scaffold, only when missing; never overwritten |

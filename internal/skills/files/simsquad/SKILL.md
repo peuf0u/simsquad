@@ -58,8 +58,8 @@ simsquad deploy --name "$SQUAD" --preserve-data --window --out .simsquad/dev/dep
 - `--preserve-data` keeps the user's app state across the reinstall. Leave
   it out when the user asks for a clean install.
 - `--window` shows the devices, since the dev squad is for hands-on use:
-  emulators get a window and take the Mac keyboard, and iOS opens
-  Simulator.app. Always pass it here. A running emulator without a window
+  emulators get a window and take the Mac keyboard, and iOS opens Device
+  Hub. Always pass it here. A running emulator without a window
   is restarted once to get one; its app data stays.
 - Exit code: `0` every device ready, `2` some ready, `1` none ready or the
   build failed. On `1` or `2`, report the devices whose `status` is `error`
@@ -99,6 +99,24 @@ simsquad reset --name "$SQUAD" --device "$DEVICE_ID" --out .simsquad/dev/reset.j
 
 Take `DEVICE_ID` from the `id` field of `devices`. Reset wipes what the user
 set up by hand, so run it only when they ask for it.
+
+## Fake Face ID or a fingerprint
+
+For an app with a biometric login. Deploy enrolls a face or finger on every
+device when `simsquad.toml` sets `biometrics = true` under `[project]`;
+otherwise enroll first. Then answer each prompt the app shows:
+
+```sh
+simsquad biometrics enroll --name "$SQUAD" --out .simsquad/dev/biometrics.json
+simsquad biometrics match --name "$SQUAD" --device "$DEVICE_ID" --out .simsquad/dev/biometrics.json
+simsquad biometrics fail --name "$SQUAD" --device "$DEVICE_ID" --out .simsquad/dev/biometrics.json
+```
+
+`match` passes the prompt and `fail` fails it. A freshly booted iOS
+simulator can miss or fail its first Face ID check: answer or retry once
+more. Enrolling on Android sets
+the screen lock to PIN 1111; tell the user. An iOS simulator forgets its
+enrollment when it shuts down: enroll again.
 
 ## Squad status
 
