@@ -278,6 +278,43 @@ worker_model = "my-model"
 	}
 }
 
+// TestRunEquipWizardPreservesBiometrics: equip has no field for
+// [project].biometrics but rewrites both files, so it must carry the key
+// back into the file that set it.
+func TestRunEquipWizardPreservesBiometrics(t *testing.T) {
+	t.Parallel()
+
+	for _, file := range []string{"simsquad.toml", "simsquad.local.toml"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, "simsquad.toml"), "[project]\nios_scheme = \"MyApp\"\n")
+			writeFile(t, filepath.Join(dir, "simsquad.local.toml"), "[project]\nios_repo = \".\"\n")
+			path := filepath.Join(dir, file)
+			writeFile(t, path, readTestFile(t, path)+"biometrics = true\n")
+
+			if _, err := RunEquipWizard(Options{
+				CWD:    dir,
+				AddIOS: []contract.IosSpec{{Device: "iPhone 17", Runtime: "iOS 26.4", Count: 1}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.Biometrics() {
+				t.Fatalf("biometrics dropped from %s:\n%s", file, readTestFile(t, path))
+			}
+			for _, other := range []string{"simsquad.toml", "simsquad.local.toml"} {
+				if other != file && strings.Contains(readTestFile(t, filepath.Join(dir, other)), "biometrics") {
+					t.Errorf("biometrics moved into %s", other)
+				}
+			}
+		})
+	}
+}
+
 func readTestFile(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)

@@ -322,6 +322,12 @@ func bootReused(dev *contract.Device, window bool, logger *progress.Logger) erro
 	}
 	dev.EmulatorPID = cmd.Process.Pid
 	dev.Window = window
+	// An emulator with a fingerprint enrolled (deploy --biometrics) has a
+	// PIN, and a cold boot brings its lock screen back; Android keeps app
+	// data locked until the first unlock, so unlock before installing.
+	if err := UnlockScreen(dev.UDID); err != nil {
+		return fmt.Errorf("unlock after boot: %w", err)
+	}
 	return nil
 }
 

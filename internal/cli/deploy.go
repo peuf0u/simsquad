@@ -33,6 +33,7 @@ func newDeployCmd() *cobra.Command {
 		noBuild     bool
 		preserve    bool
 		window      bool
+		biometrics  bool
 		deviceSet   string
 		iosSpecs    []string
 		androidSpec []string
@@ -75,8 +76,14 @@ func newDeployCmd() *cobra.Command {
 			"(hw.keyboard=yes), so the Mac keyboard types into the app; a running\n" +
 			"headless emulator is restarted with a window, keeping its data. A\n" +
 			"deploy without --window leaves a running windowed emulator as it is\n" +
-			"and boots new ones headless. On iOS it opens Simulator.app on each\n" +
-			"device; Simulator.app also shows windows for every other booted sim.\n\n" +
+			"and boots new ones headless. On iOS it opens each device in Device Hub\n" +
+			"(Xcode 27 or later; it shows iOS 17+ simulators).\n\n" +
+			"--biometrics (or biometrics = true under [project]) enrolls Face ID,\n" +
+			"Touch ID or a fingerprint on every simulator and emulator, for an app\n" +
+			"with a biometric login; workers then answer its prompts with\n" +
+			"`simsquad biometrics match|fail`. On Android it sets the screen lock\n" +
+			"to PIN " + android.ScreenPIN + " and keeps the screen on. A device it fails on is an\n" +
+			"error.\n\n" +
 			"Stdout is the whole squad, with devices of platforms left out at their\n" +
 			"stored status. The exit code counts only this deploy's platforms:\n" +
 			"0 = all ready, 2 = mixed, 1 = none ready / build failed / bad args.\n" +
@@ -118,6 +125,7 @@ func newDeployCmd() *cobra.Command {
 				noBuild:     noBuild,
 				preserve:    preserve,
 				window:      window,
+				biometrics:  biometrics,
 				deviceSet:   deviceSet,
 				iosSpecs:    iosSpecs,
 				androidSpec: androidSpec,
@@ -137,7 +145,8 @@ func newDeployCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&forceBuild, "force-build", false, "always invoke xcodebuild/gradle even if outputs exist")
 	cmd.Flags().BoolVar(&noBuild, "no-build", false, "require an existing build artifact; never invoke xcodebuild/gradle")
 	cmd.Flags().BoolVar(&preserve, "preserve-data", false, "on reuse: install without wiping app data")
-	cmd.Flags().BoolVar(&window, "window", false, "show the devices: emulators get a window and the Mac keyboard, iOS opens Simulator.app (for a hands-on dev squad)")
+	cmd.Flags().BoolVar(&biometrics, "biometrics", false, "enroll Face ID, Touch ID or a fingerprint on every simulator and emulator, for an app with a biometric login (sets Android's screen lock to a PIN; also biometrics = true under [project])")
+	cmd.Flags().BoolVar(&window, "window", false, "show the devices: emulators get a window and the Mac keyboard, iOS opens Device Hub (for a hands-on dev squad)")
 	cmd.Flags().StringArrayVar(&iosSpecs, "ios-spec", nil, "iOS slot spec, repeatable: 'DEVICE:RUNTIME:COUNT'")
 	cmd.Flags().StringArrayVar(&androidSpec, "android-spec", nil, "Android slot spec, repeatable: 'DEVICE:IMAGE:COUNT[:TARGET]'")
 	cmd.Flags().StringVar(&deviceSet, "device-set", "", "deploy this named device set ([device_sets.NAME] in simsquad.toml) instead of the default matrix; the squad remembers it")
@@ -166,6 +175,7 @@ type deployOpts struct {
 	noBuild     bool
 	preserve    bool
 	window      bool
+	biometrics  bool
 	deviceSet   string
 	iosSpecs    []string
 	androidSpec []string
@@ -186,6 +196,9 @@ type deployOps struct {
 	iosProvision         func(ios.ProvisionInput) []contract.Device
 	androidProvision     func(android.ProvisionInput) android.ProvisionResult
 	teardownDevices      func(devs []contract.Device, logger *progress.Logger)
+	enrollBiometrics     func(dev contract.Device) error
+	mobilecli            func() contract.MobilecliStatus
+	prepareMobilecli     func(dev contract.Device) error
 }
 
 var deployVia = deployOps{
@@ -196,6 +209,9 @@ var deployVia = deployOps{
 	iosProvision:         ios.Provision,
 	androidProvision:     android.Provision,
 	teardownDevices:      teardown.Devices,
+	enrollBiometrics:     func(dev contract.Device) error { return biometricsOn(dev, bioEnroll) },
+	mobilecli:            probeMobilecli,
+	prepareMobilecli:     prepareMobilecli,
 }
 
 // runDeploy is the deploy command entry point: build, provision, persist,
@@ -511,6 +527,11 @@ func runDeploy(cmd *cobra.Command, opts deployOpts) error {
 	}
 	_ = provGroup.Wait()
 
+	if opts.biometrics || cfg.Biometrics() {
+		setUpBiometrics(logger, iosDevices, androidDevices)
+	}
+	prepareDriver(logger, iosDevices)
+
 	// Every provision path (fresh, reuse, physical) installs the app, so a
 	// ready device's ready_at is now — reuse must not keep the old stamp.
 	readyAt := util.NowISO()
@@ -572,6 +593,29 @@ func runDeploy(cmd *cobra.Command, opts deployOpts) error {
 		return &ExitError{Code: code}
 	}
 	return nil
+}
+
+// setUpBiometrics enrolls Face ID, Touch ID or a fingerprint on the ready
+// simulators and emulators this deploy provisioned, all at once. A device
+// it fails on becomes an error: the deploy was asked for devices that can
+// pass a biometric login. Physical devices are left as they are.
+func setUpBiometrics(logger *progress.Logger, groups ...[]contract.Device) {
+	var ready []contract.Device
+	byID := map[string]*contract.Device{}
+	for _, g := range groups {
+		for i := range g {
+			if g[i].Status == contract.StatusReady {
+				ready = append(ready, g[i])
+				byID[g[i].UDID] = &g[i]
+			}
+		}
+	}
+	_, failures := runOnDevices(withoutPhysical(ready, logger), "biometrics", logger, deployVia.enrollBiometrics)
+	for _, f := range failures {
+		d := byID[f.ID]
+		d.Status = contract.StatusError
+		d.ErrorMessage = "biometrics: " + f.Error
+	}
 }
 
 // claimOpts is what claimSquad needs to find or create a squad and decide

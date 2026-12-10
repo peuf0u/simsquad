@@ -80,6 +80,10 @@ type wizardState struct {
 	// worker_model must not leak into the committed simsquad.toml).
 	projectAgent map[string]any
 	localAgent   map[string]any
+	// projectBiometrics / localBiometrics are each file's
+	// [project].biometrics, carried back the same way.
+	projectBiometrics bool
+	localBiometrics   bool
 }
 
 var dottedAndroidImageRx = regexp.MustCompile(`;android-\d+\.\d+;`)
@@ -200,27 +204,32 @@ func loadState(configDir string, hasConfig bool) (wizardState, error) {
 	state.iosSpecs = cfg.IOSSpecs()
 	state.androidSpec = cfg.AndroidSpecs()
 	state.deviceSets = loadDeviceSets(cfg)
-	if state.projectAgent, err = readAgentTable(filepath.Join(configDir, config.ProjectFile)); err != nil {
+	state.projectAgent, state.projectBiometrics, err = readCarried(filepath.Join(configDir, config.ProjectFile))
+	if err != nil {
 		return wizardState{}, err
 	}
-	if state.localAgent, err = readAgentTable(filepath.Join(configDir, config.LocalFile)); err != nil {
+	state.localAgent, state.localBiometrics, err = readCarried(filepath.Join(configDir, config.LocalFile))
+	if err != nil {
 		return wizardState{}, err
 	}
 	return state, nil
 }
 
-// readAgentTable returns the [agent] table of one TOML file, or nil when the
-// file or the table is absent.
-func readAgentTable(path string) (map[string]any, error) {
+// readCarried returns the settings of one TOML file the wizard doesn't
+// edit: its [agent] table (nil when absent) and [project].biometrics. A
+// missing file has neither.
+func readCarried(path string) (agent map[string]any, biometrics bool, err error) {
 	var doc map[string]any
 	if _, err := toml.DecodeFile(path, &doc); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return nil, false, nil
 		}
-		return nil, fmt.Errorf("equip: parse %s: %w", filepath.Base(path), err)
+		return nil, false, fmt.Errorf("equip: parse %s: %w", filepath.Base(path), err)
 	}
-	agent, _ := doc["agent"].(map[string]any)
-	return agent, nil
+	agent, _ = doc["agent"].(map[string]any)
+	project, _ := doc["project"].(map[string]any)
+	biometrics, _ = project["biometrics"].(bool)
+	return agent, biometrics, nil
 }
 
 // renderAgentTable encodes a preserved [agent] table, preceded by a blank
@@ -596,6 +605,9 @@ func renderProjectTOML(state wizardState) (string, error) {
 	b.WriteString("[project]\n")
 	b.WriteString("ios_scheme = " + tomlQuote(state.iosScheme) + "\n")
 	b.WriteString("android_gradle_task = " + tomlQuote(state.gradleTask) + "\n")
+	if state.projectBiometrics {
+		b.WriteString("biometrics = true\n")
+	}
 	shared, _ := splitContext(state)
 	renderStringTable(&b, "context", shared)
 	agent, err := renderAgentTable(state.projectAgent)
@@ -633,6 +645,9 @@ func renderLocalTOML(state wizardState) (string, error) {
 	b.WriteString("[project]\n")
 	b.WriteString("ios_repo = " + tomlQuote(state.iosRepo) + "\n")
 	b.WriteString("android_repo = " + tomlQuote(state.androidRepo) + "\n")
+	if state.localBiometrics {
+		b.WriteString("biometrics = true\n")
+	}
 	_, local := splitContext(state)
 	renderStringTable(&b, "context", local)
 	renderStringTable(&b, "secrets", state.secrets)

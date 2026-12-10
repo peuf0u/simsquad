@@ -3,6 +3,9 @@ package ios
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -17,11 +20,12 @@ import (
 )
 
 // Provisioning timeouts. simctl bootstatus -b waits up to 120 s for Springboard
-// before returning; the installd-readiness poll is a much shorter follow-up
-// because that daemon comes up within a couple of seconds of Springboard.
+// before returning. On Xcode 27.2 installd registered 9–13 s after bootstatus
+// returned with two sims booting at once; a bigger squad takes longer, so the
+// installd poll gets 45 s before it warns.
 const (
 	bootTimeout          = 120 * time.Second
-	installdTimeout      = 15 * time.Second
+	installdTimeout      = 45 * time.Second
 	installdPollInterval = 500 * time.Millisecond
 )
 
@@ -42,7 +46,7 @@ type ProvisionInput struct {
 	BundleID        string
 	ExistingDevices []contract.Device
 	PreserveData    bool
-	// Window shows each ready device in Simulator.app after provisioning
+	// Window shows each ready device in Device Hub after provisioning
 	// (deploy --window).
 	Window bool
 	Logger *progress.Logger
@@ -50,14 +54,13 @@ type ProvisionInput struct {
 
 // Provision creates a sim per slot defined by Specs, boots each, waits for
 // installd, installs the app, and wipes the data container. Per-slot failures
-// surface as Device.Status == StatusError with a populated ErrorMessage; the
-// function itself only errors when the inputs are unusable (e.g. missing idb
-// for wipe). Slots run in parallel via errgroup. With Window set, the ready
-// devices are then shown in Simulator.app one by one.
+// surface as Device.Status == StatusError with a populated ErrorMessage.
+// Slots run in parallel via errgroup. With Window set, the ready devices are
+// then shown in Device Hub one by one.
 func Provision(in ProvisionInput) []contract.Device {
 	devices := provisionDevices(in)
 	if in.Window {
-		for _, f := range showInSimulator(devices, runOpen) {
+		for _, f := range showInDeviceHub(devices, runOpen) {
 			if in.Logger != nil {
 				in.Logger.Warn("ios-provision: simulator-window",
 					progress.F("name", f.name), progress.F("udid", f.udid),
@@ -115,28 +118,38 @@ func provisionDevices(in ProvisionInput) []contract.Device {
 	return devices
 }
 
-// openFailure is a device Simulator.app could not be asked to show.
+// openFailure is a device Device Hub could not be asked to show.
 type openFailure struct {
 	name, udid string
 	err        error
 }
 
-// showInSimulator asks Simulator.app to show each ready device. simctl boots
-// sims without a window; opening Simulator.app is idempotent and needs no
-// recorded mode (issue #33). It also shows windows for every other booted
-// sim, which --help says. Failures are returned for a warning: the device is
-// still ready, only not on screen.
-func showInSimulator(devices []contract.Device, run func(name string, args []string) error) []openFailure {
+// showInDeviceHub asks Device Hub to show each ready device. simctl boots
+// sims without a window; opening a device is idempotent and needs no
+// recorded mode (issue #33). Xcode 27 replaced Simulator.app with Device Hub
+// (com.apple.dt.Devices), so `open -a Simulator` fails with "Unable to find
+// application named 'Simulator'". Device Hub registers the devices:// URL
+// scheme; devices://device/open?id=<udid> opens one device's window. Apple
+// doesn't document the URL (Expo and mobilecli use it); it was checked
+// against Xcode 27.2. Device Hub shows only iOS 17+ simulators. Failures
+// (an older Xcode without Device Hub, say) are returned for a warning: the
+// device is still ready, only not on screen.
+func showInDeviceHub(devices []contract.Device, run func(name string, args []string) error) []openFailure {
 	var failed []openFailure
 	for _, d := range devices {
 		if d.Status != contract.StatusReady || d.UDID == "" {
 			continue
 		}
-		if err := run("open", []string{"-a", "Simulator", "--args", "-CurrentDeviceUDID", d.UDID}); err != nil {
+		if err := run("open", []string{deviceHubURL(d.UDID)}); err != nil {
 			failed = append(failed, openFailure{name: d.Name, udid: d.UDID, err: err})
 		}
 	}
 	return failed
+}
+
+// deviceHubURL is the devices:// link that opens udid's window in Device Hub.
+func deviceHubURL(udid string) string {
+	return "devices://device/open?id=" + url.QueryEscape(udid)
 }
 
 func runOpen(name string, args []string) error {
@@ -292,13 +305,13 @@ func installWithRetry(udid, appPath string, logger *progress.Logger, name string
 	return lastErr
 }
 
-// createSim invokes `simctl create` after normalising the runtime to its full
-// identifier — Landmine #3 from the plan: simctl rejects short runtime forms
-// like "iOS 26.4" but accepts the full
-// com.apple.CoreSimulator.SimRuntime.iOS-26-4 string.
+// createSim invokes `simctl create` after normalising the runtime to the full
+// identifier of a runtime that runs the device type. Landmine #3: a short
+// form like "iOS 27.2" can name several runtimes, and simctl may pick one
+// that can't run the device (see discover.ResolveRuntimeIdentifier).
 func createSim(name, deviceType, runtime string) (string, error) {
 	deviceType = discover.ResolveDeviceTypeIdentifier(deviceType)
-	runtime = discover.ResolveRuntimeIdentifier(runtime)
+	runtime = discover.ResolveRuntimeIdentifier(runtime, deviceType)
 	r, err := util.Run("xcrun", []string{"simctl", "create", name, deviceType, runtime}, util.RunOpts{})
 	if err != nil {
 		return "", fmt.Errorf("simctl create %q: %w", name, err)
@@ -377,9 +390,10 @@ func installdListed(out string) bool {
 // SpringBoard is up, but com.apple.installd finishes initialising a beat
 // later. Calling `simctl install` against the gap fails with
 // `IXErrorDomain 2 "Failed to set metadata"` — silently, with no retry path.
-// This poll closes that window; the production timeout is intentionally
-// short (15 s) because installd registration that takes longer than that is
-// a sign the sim is wedged, not slow.
+// This poll closes that window. On Xcode 27.2 `simctl install` waits for the
+// sim by itself and the race didn't reproduce (six installs straight after
+// boot all succeeded), but the poll stays as insurance. Its timeout only
+// decides when to warn: the install runs either way.
 func waitForInstalld(udid string, timeout, poll time.Duration, probe installdProbe) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -395,8 +409,7 @@ func waitForInstalld(udid string, timeout, poll time.Duration, probe installdPro
 	return false
 }
 
-// install uses `simctl install` exclusively — see internal/ios/idb.go for the
-// arm64 idb-install Apple-Silicon bug that ruled out the idb path.
+// install uses `simctl install`, the one installer simsquad uses.
 func install(udid, appPath string) error {
 	r, err := util.Run("xcrun", []string{"simctl", "install", udid, appPath}, util.RunOpts{})
 	if err != nil {
@@ -422,30 +435,44 @@ func ResetApp(udid, bundle string) error {
 	return wipe(udid, bundle)
 }
 
-// wipe deletes the sim's data-container subdirectories so a returning slot
-// looks virgin to the next test run. `idb file rm` is used because computing
-// the on-disk path under simctl get_app_container is far more involved.
+// wipe deletes the app's Documents, Library and tmp folders so a returning
+// slot looks virgin to the next test run. A simulator app's data container
+// is a plain folder on the Mac: simctl get_app_container names it and the
+// folders are deleted here, which is what `idb file rm` did before simsquad
+// dropped idb.
 func wipe(udid, bundle string) error {
-	idb, err := LocateIDB()
+	r, err := util.Run("xcrun",
+		[]string{"simctl", "get_app_container", udid, bundle, "data"},
+		util.RunOpts{Timeout: 30 * time.Second})
 	if err != nil {
-		return err
+		return fmt.Errorf("simctl get_app_container: %w", err)
+	}
+	if r.Code != 0 {
+		return fmt.Errorf("simctl get_app_container exited %d: %s",
+			r.Code, strings.TrimSpace(r.Stderr))
+	}
+	return wipeContainer(strings.TrimSpace(r.Stdout))
+}
+
+// containerMarker is in every simulator app data container's path
+// (…/<udid>/data/Containers/Data/Application/<uuid>).
+const containerMarker = "/data/Containers/Data/Application/"
+
+// wipeContainer deletes the data folders inside container, keeping the rest
+// (SystemData, the container manager's metadata). A missing folder is
+// already clean: the common case on a second wipe, e.g. `reset` right after
+// provisioning. Anything other than an absolute app data container path is
+// refused, so odd simctl output can never turn into a delete relative to the
+// working directory.
+func wipeContainer(container string) error {
+	if !filepath.IsAbs(container) || !strings.Contains(container+"/", containerMarker) ||
+		strings.HasSuffix(filepath.Clean(container)+"/", containerMarker) {
+		return fmt.Errorf("not an app data container: %q", container)
 	}
 	for _, sub := range []string{"Documents", "Library", "tmp"} {
-		args := []string{"file", "rm", "--bundle-id", bundle, "--udid", udid, "--", sub}
-		r, _ := util.Run(idb, args, util.RunOpts{})
-		if r.Code == 0 {
-			continue
+		if err := os.RemoveAll(filepath.Join(container, sub)); err != nil {
+			return fmt.Errorf("wipe %s: %w", sub, err)
 		}
-		// A missing subdir is success — the container is already clean (this is
-		// the common case on a second wipe, e.g. `reset` after provisioning).
-		// idb's phrasing varies by version: "does not exist" (older) and
-		// "no such file or directory" (newer, via the NSCocoa/POSIX error).
-		combined := strings.ToLower(r.Stderr + r.Stdout)
-		if strings.Contains(combined, "does not exist") ||
-			strings.Contains(combined, "no such file or directory") {
-			continue
-		}
-		return fmt.Errorf("idb file rm %s: %s", sub, strings.TrimSpace(r.Stderr+r.Stdout))
 	}
 	return nil
 }

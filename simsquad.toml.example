@@ -29,6 +29,12 @@
 ios_scheme          = "MyApp"
 android_gradle_task = ":app:assembleDevDebug"
 
+# For an app with a biometric login: deploy enrolls Face ID, Touch ID or a
+# fingerprint on every simulator and emulator (same as deploy --biometrics),
+# and workers answer its prompts with `simsquad biometrics match|fail`. On
+# Android it sets the screen lock to PIN 1111.
+#   biometrics = true
+
 # ---------------------------------------------------------------------------
 # [context] — project-wide test context, applied to every squad at deploy time.
 # ---------------------------------------------------------------------------

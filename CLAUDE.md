@@ -25,10 +25,13 @@ Python source first.
   (equip re-edit TUI) + `charmbracelet/lipgloss` (styling). The real
   invariant is **stdout = JSON contract, stderr = everything human** — any
   TUI must use `tea.WithOutput(os.Stderr)`.
-- **Verbs (8):** `deploy`, `status`, `devices`, `set-context`, `reset`, `dismiss`,
-  `sweep`, `equip`. Each emits JSON on stdout; nothing else does. (`reset`
-  was added after two consumers — a first real-app integration and simsquad-pilot
-  — needed a clean app instance between scenarios without re-provisioning.)
+- **Verbs (9):** `deploy`, `status`, `devices`, `set-context`, `reset`,
+  `biometrics`, `dismiss`, `sweep`, `equip`. Each emits JSON on stdout;
+  nothing else does. (`reset` was added after two consumers — a first
+  real-app integration and simsquad-pilot — needed a clean app instance
+  between scenarios without re-provisioning. `biometrics` was added for
+  apps with a Face ID or fingerprint login: workers can't fake a sensor
+  through mobilecli.)
   Two command groups sit beside them for agent testing (spec #1), each
   emitting JSON on stdout too: `skill` (`install`, `status`) and `run`
   (`new`, `worker`, `validate`, `report`).
@@ -138,7 +141,7 @@ internal/
   util/                       # paths, time, IDs, exec, JSON IO, git
   progress/                   # stderr event logger (channel-drained)
   tui/                        # shared lipgloss styles
-  ios/                        # (Day 2-3) build + provision + idb wrapper
+  ios/                        # build + provision (simctl, xcodebuild)
   android/                    # (Day 2-3) build + provision + sdk discovery
   discover/                   # (Day 2) sim/runtime/repo discovery
   teardown/                   # (Day 3) shared by dismiss + sweep
@@ -177,15 +180,23 @@ Day-by-day:
 
 These are recorded in detail in the plan; the highlights:
 
-1. **`installd` race on iOS provisioning.** `simctl bootstatus -b` returns
-   before `com.apple.installd` is registered. Poll
-   `simctl spawn <udid> launchctl print system | grep com.apple.installd`
-   with a 15s timeout before invoking `simctl install`. Skipping this causes
-   `IXErrorDomain 2 "Failed to set metadata"`.
-2. **`idb install` broken on Apple Silicon.** Use `simctl install` for install,
-   `idb file rm` only for the data-container wipe. Don't "fix" this backwards.
-3. **`simctl create` rejects runtime short forms.** Normalise via
-   `discover.ResolveRuntimeIdentifier` before invoking simctl.
+1. **`installd` race on iOS provisioning.** `simctl bootstatus -b` can return
+   before installd is registered, and an install in that gap fails with
+   `IXErrorDomain 2 "Failed to set metadata"`. Poll
+   `simctl spawn <udid> launchctl list` for `com.apple.mobile.installd`
+   (45 s, then warn and install anyway) before `simctl install`. On Xcode
+   27.2 installd registers 9–13 s after bootstatus and `simctl install`
+   waits by itself, so the race didn't reproduce; keep the poll as insurance.
+2. **Quitting Device Hub can shut down every booted simulator.** Xcode 27
+   replaced Simulator.app with Device Hub, which `deploy --window` opens
+   (`devices://device/open?id=<udid>`). On 27.0, quitting it shut down all
+   booted sims, squad devices included; 27.2 adds a quit setting. simsquad
+   opens Device Hub and leaves it running.
+3. **A runtime name can match several runtimes.** Xcode 27.2 ships a
+   generic `iOS-27-2` and an iPhone-Duo-only `iOS-27-2-iPhone19-4`, both
+   named "iOS 27.2", and `simctl create` picks the iPhone Duo one. Resolve
+   via `discover.ResolveRuntimeIdentifier(runtime, deviceType)`, which picks
+   a runtime that runs the device, before invoking simctl.
 4. **Older `avdmanager` chokes on `android-36.1`** (any system image with a
    `.N` suffix). Current cmdline-tools accept it (dry run 002). Pre-flight
    warning + README "Known limitations" entry. avdmanager reads images from
@@ -197,6 +208,10 @@ These are recorded in detail in the plan; the highlights:
    show `> squad.json` (stdout-only) redirection explicitly.
 7. **Concurrent physical-device claim race.** Hold the index flock across the
    full `list → claim → save record` block, not just per-step.
+8. **Runtimes vanish under loosened permissions.** Xcode 27.3 checks runtime
+   authenticity more strictly: with `/Library/Developer/CoreSimulator` not
+   `root:wheel 755`, `simctl list runtimes` loses its runtimes. Check that
+   before debugging a "no runtime" failure in simsquad.
 
 ## Conventions
 

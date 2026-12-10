@@ -161,6 +161,8 @@ case "$*" in
     fi
     n=0; while [ ! -e $d/up ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done; [ -e $d/up ] ;;
   "shell getprop sys.boot_completed") [ -e $d/up ] && echo 1 ;;
+  "shell dumpsys window") if [ -e $d/locked ]; then echo '    isKeyguardShowing=true'; else echo '    isKeyguardShowing=false'; fi ;;
+  "shell input keyevent KEYCODE_ENTER") echo "adb $*" >> $d/log; rm -f $d/locked ;;
   *) echo "adb $*" >> $d/log ;;
 esac
 `)
@@ -321,6 +323,29 @@ func TestReuseBootsAnUnreachableEmulatorHeadlessWithoutWindow(t *testing.T) {
 	}
 	if got := f.configText(t); got != "hw.keyboard=yes\n" {
 		t.Fatalf("config.ini = %q, want it untouched", got)
+	}
+}
+
+// An emulator with a fingerprint enrolled has a PIN, so a cold boot comes up
+// on the lock screen; reuse unlocks it with the PIN before installing.
+func TestReuseBootUnlocksTheLockScreen(t *testing.T) {
+	f := newFakeSDK(t, false, "hw.keyboard=no\n")
+	f.touch(t, "locked")
+
+	dev := reprovisionExistingOne(reusedEmulator(false), ProvisionInput{
+		APKPath: "/app.apk", BundleID: "com.example", PreserveData: true,
+	})
+	if dev.Status != contract.StatusReady {
+		t.Fatalf("status = %s (%s), want ready", dev.Status, dev.ErrorMessage)
+	}
+	want := "emulator " + strings.Join(emulatorArgs(flowAVD, 5556, false, false), " ") + "\n" +
+		"adb shell input keyevent KEYCODE_WAKEUP\n" +
+		"adb shell wm dismiss-keyguard\n" +
+		"adb shell input text " + ScreenPIN + "\n" +
+		"adb shell input keyevent KEYCODE_ENTER\n" +
+		"adb install -r -t /app.apk\n"
+	if got := f.calls(t); got != want {
+		t.Fatalf("calls =\n%s\nwant\n%s", got, want)
 	}
 }
 

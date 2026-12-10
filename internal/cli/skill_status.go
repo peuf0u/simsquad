@@ -17,8 +17,10 @@ import (
 
 // mobilecliMinimum is the oldest mobilecli release simsquad was tested
 // with. `go install` users don't get it through brew, so skill status tells
-// them exactly which version to install.
-const mobilecliMinimum = "1.0.13"
+// them exactly which version to install. 1.0.27 is the first tested on
+// Xcode 27: on iOS 27 simulators 1.0.13 installs its agent, then `dump ui`
+// and `screenshot` hang (mobilecli fixed that in 1.0.15 and 1.0.20).
+const mobilecliMinimum = "1.0.27"
 
 func newSkillStatusCmd() *cobra.Command {
 	var dir string
@@ -103,7 +105,7 @@ func compareSkills(in *skills.Installed) contract.SkillStatus {
 var semverRe = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
 // probeMobilecli looks mobilecli up on PATH and compares the version it
-// reports (`mobilecli version 1.0.13`) with mobilecliMinimum.
+// reports (`mobilecli version 1.0.27`) with mobilecliMinimum.
 func probeMobilecli() contract.MobilecliStatus {
 	st := contract.MobilecliStatus{Minimum: mobilecliMinimum}
 	path, err := exec.LookPath("mobilecli")

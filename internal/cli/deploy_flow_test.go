@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/peuf0u/simsquad/internal/android"
@@ -73,6 +75,18 @@ type fakeDeploy struct {
 	// androidFail makes fresh Android slots come back errored.
 	androidFail     bool
 	deviceTeardowns []contract.Device
+	// enrolled lists the devices biometrics were enrolled on; enrollErr
+	// fails the enrollment of a device id. Enrollment runs on all devices at
+	// once, hence mu.
+	mu        sync.Mutex
+	enrolled  []string
+	enrollErr map[string]error
+	// mobilecliStatus is what the mobilecli probe finds (default: none);
+	// prepared lists the devices its agent was readied on, and prepareErr
+	// fails that on a device id.
+	mobilecliStatus contract.MobilecliStatus
+	prepared        []string
+	prepareErr      map[string]error
 }
 
 func installFakeDeploy(t *testing.T) *fakeDeploy {
@@ -172,6 +186,25 @@ func installFakeDeploy(t *testing.T) *fakeDeploy {
 		},
 		teardownDevices: func(devs []contract.Device, _ *progress.Logger) {
 			f.deviceTeardowns = append(f.deviceTeardowns, devs...)
+		},
+		enrollBiometrics: func(dev contract.Device) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if err := f.enrollErr[dev.UDID]; err != nil {
+				return err
+			}
+			f.enrolled = append(f.enrolled, dev.UDID)
+			return nil
+		},
+		mobilecli: func() contract.MobilecliStatus { return f.mobilecliStatus },
+		prepareMobilecli: func(dev contract.Device) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if err := f.prepareErr[dev.UDID]; err != nil {
+				return err
+			}
+			f.prepared = append(f.prepared, dev.UDID)
+			return nil
 		},
 	}
 	return f
@@ -1331,5 +1364,95 @@ func TestDeployAssembleRedeployRemovesTheOldAPKSet(t *testing.T) {
 	}
 	if _, err := os.Stat(util.SquadAPKSetPath("s")); !os.IsNotExist(err) {
 		t.Fatalf("stat the squad's APK set: %v, want it removed", err)
+	}
+}
+
+func TestDeployBiometrics(t *testing.T) {
+	both := []string{"emulator-5560", "ios-new-0"}
+	cases := []struct {
+		name string
+		toml string
+		args []string
+		want []string
+	}{
+		{"off by default", deployToml, nil, nil},
+		{"--biometrics", deployToml, []string{"--biometrics"}, both},
+		{"[project] biometrics", strings.Replace(deployToml, "[project]\n", "[project]\nbiometrics = true\n", 1), nil, both},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			newDeployRepo(t, c.toml)
+			f := installFakeDeploy(t)
+			_, code, err := deployCLI(t, append([]string{"--name", "s"}, c.args...)...)
+			if err != nil || code != 0 {
+				t.Fatalf("code %d err %v", code, err)
+			}
+			slices.Sort(f.enrolled)
+			if !slices.Equal(f.enrolled, c.want) {
+				t.Fatalf("enrolled %v, want %v", f.enrolled, c.want)
+			}
+		})
+	}
+}
+
+// A device biometrics can't be enrolled on is an error: the deploy was
+// asked for devices that can pass a biometric login.
+func TestDeployBiometricsFailureMarksDevice(t *testing.T) {
+	newDeployRepo(t, deployToml)
+	f := installFakeDeploy(t)
+	f.enrollErr = map[string]error{"emulator-5560": errors.New("enrollment did not finish")}
+
+	pub, code, err := deployCLI(t, "--name", "s", "--biometrics")
+	if err != nil || code != 2 {
+		t.Fatalf("code %d err %v, want exit 2 (mixed)", code, err)
+	}
+	for _, d := range pub.Devices {
+		switch d.UDID {
+		case "emulator-5560":
+			if d.Status != contract.StatusError || d.ErrorMessage != "biometrics: enrollment did not finish" {
+				t.Errorf("android device = %s %q, want an error naming biometrics", d.Status, d.ErrorMessage)
+			}
+		case "ios-new-0":
+			if d.Status != contract.StatusReady {
+				t.Errorf("ios device = %s, want ready", d.Status)
+			}
+		}
+	}
+}
+
+// Deploy readies mobilecli's iOS agent when mobilecli is on PATH and new
+// enough, on iOS devices only; a failure only warns.
+func TestDeployPreparesMobilecliOnIOS(t *testing.T) {
+	ok := contract.MobilecliStatus{Found: true, Version: "1.0.27", Minimum: mobilecliMinimum, MeetsMinimum: true}
+	old := contract.MobilecliStatus{Found: true, Version: "1.0.13", Minimum: mobilecliMinimum}
+	cases := []struct {
+		name   string
+		status contract.MobilecliStatus
+		err    map[string]error
+		want   []string
+	}{
+		{"not on PATH", contract.MobilecliStatus{}, nil, nil},
+		{"too old", old, nil, nil},
+		{"ready", ok, nil, []string{"ios-new-0"}},
+		{"fails", ok, map[string]error{"ios-new-0": errors.New("agent install: no network")}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			newDeployRepo(t, deployToml)
+			f := installFakeDeploy(t)
+			f.mobilecliStatus, f.prepareErr = c.status, c.err
+			pub, code, err := deployCLI(t, "--name", "s")
+			if err != nil || code != 0 {
+				t.Fatalf("code %d err %v, want 0: the agent never fails a device", code, err)
+			}
+			if !slices.Equal(f.prepared, c.want) {
+				t.Fatalf("prepared %v, want %v", f.prepared, c.want)
+			}
+			for _, d := range pub.Devices {
+				if d.Status != contract.StatusReady {
+					t.Errorf("device %s = %s, want ready", d.UDID, d.Status)
+				}
+			}
+		})
 	}
 }

@@ -276,6 +276,13 @@ func stringTable(v any) map[string]string {
 	return out
 }
 
+// Biometrics reports `[project].biometrics`: deploy enrolls a fingerprint or
+// Face ID on every device, for an app that offers a biometric login.
+func (c *Config) Biometrics() bool {
+	b, _ := c.Get("project.biometrics").(bool)
+	return b
+}
+
 // AgentWorkerModel returns `[agent].worker_model`: the model id workers run
 // on, passed to the worker command as given and never validated.
 func (c *Config) AgentWorkerModel() string { return c.GetString("agent.worker_model") }

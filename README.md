@@ -28,7 +28,7 @@ screenshots. See [docs/agent-testing.md](docs/agent-testing.md).
 ## Status
 
 Pre-1.0. Go rewrite of the Python `qa-pool` reference tool. macOS only (it
-shells out to `xcrun simctl`, `xcodebuild`, `idb`, `adb`, `avdmanager`,
+shells out to `xcrun simctl`, `xcodebuild`, `adb`, `avdmanager`,
 `emulator`). Agent testing is new in 0.4.0; Codex support is experimental.
 
 ## Install
@@ -41,7 +41,7 @@ go install github.com/peuf0u/simsquad/cmd/simsquad@latest
 
 Homebrew also installs [mobilecli](https://github.com/mobile-next/mobilecli)
 (from the same tap), which agent testing uses to drive devices. With
-`go install` or a source build, install mobilecli 1.0.13 or newer yourself and
+`go install` or a source build, install mobilecli 1.0.27 or newer yourself and
 put it on `PATH`. Node.js is not required.
 
 From a checkout: `make build` (→ `./bin/simsquad`) or `make install` (→ `$GOBIN`).
@@ -122,11 +122,12 @@ and verdicts: [docs/agent-testing.md](docs/agent-testing.md).
 
 | Command | Action | Key flags |
 |---|---|---|
-| `deploy` | Build + install; reuse the squad if it exists (same name+matrix), else provision fresh; emit the descriptor | `--name` (req), `--platform ios\|android`, `--device-set NAME`, `--ios-repo`/`--android-repo`, `--ios-spec`/`--android-spec`, `--context KEY=VALUE`, `--secret KEY=VALUE`, `--no-build`, `--force-build`, `--preserve-data`, `--window`, `--clear-context` |
+| `deploy` | Build + install; reuse the squad if it exists (same name+matrix), else provision fresh; emit the descriptor | `--name` (req), `--platform ios\|android`, `--device-set NAME`, `--ios-repo`/`--android-repo`, `--ios-spec`/`--android-spec`, `--context KEY=VALUE`, `--secret KEY=VALUE`, `--no-build`, `--force-build`, `--preserve-data`, `--window`, `--biometrics`, `--clear-context` |
 | `status` | Squad registry (no arg) or one full record (`--name`) | `--name` |
 | `devices` | Uniform device list — one squad (`--name`) or all (no arg) | `--name`, `--ready`, `--platform=ios\|android`, `--reveal` (real secret values; needs `--name`, no `--out`) |
 | `set-context` | Mutate a squad's context | `--name` (req), `--set KEY=VALUE`, `--set-secret KEY=VALUE`, `--unset KEY`, `--clear` |
 | `reset` | Return apps to a clean state (terminate + wipe data) without re-provisioning | `--name` (req), `--device` (repeatable) |
+| `biometrics enroll\|match\|fail` | Enroll a fake face or finger, or answer the app's biometric prompt as the enrolled user (`match`) or someone else (`fail`) | `--name` (req), `--device` (repeatable) |
 | `dismiss` | Tear down a squad (shutdown + delete its sims/AVDs) | `--name` (req) |
 | `sweep` | Dismiss squads whose repo path is gone (removed worktrees), then prune orphan `simsquad-*` sims/AVDs left by crashed deploys | — |
 | `equip` | Interactive wizard: write `simsquad.toml` / `.local.toml` | `--show`, `--force`, `--add-ios-spec`, `--add-android-spec`, `--device-set NAME` |
@@ -170,8 +171,30 @@ Android emulators boot with a window and `hw.keyboard=yes`, so the Mac
 keyboard types into the app, and a running headless emulator is restarted
 with a window, keeping its data. A deploy without `--window` leaves a
 running windowed emulator alone and boots new emulators headless. On iOS it
-opens Simulator.app on each device, which also shows windows for every
-other booted sim.
+opens each device in Device Hub, which replaced Simulator.app in Xcode 27
+(older Xcodes only get a warning, and Device Hub shows iOS 17+ simulators).
+On Xcode 27.0, quitting Device Hub shuts down every booted simulator, squad
+devices included; Xcode 27.2 adds a setting for what quitting does.
+
+`deploy --biometrics`, or `biometrics = true` under `[project]`, is for an
+app with a Face ID, Touch ID or fingerprint login: deploy enrolls a face
+or finger on every simulator and emulator, and a device it can't enroll is
+an error. Workers then answer each prompt with `simsquad biometrics match`
+or `fail` (`--device` picks theirs); `simsquad biometrics enroll` does a
+squad deployed without it. Physical devices are skipped. Each platform
+needs something extra:
+
+- **iOS**: an iOS simulator forgets the enrollment when it shuts down;
+  the next deploy enrolls it again, and `match` / `fail` on a simulator
+  without one fail with that hint. In the first minute after boot, a
+  simulator can miss or fail its first Face ID check; the
+  `simsquad-test` worker retries once before it reports a bug.
+- **Android**: Android enrolls a fingerprint only behind a secure screen
+  lock, so simsquad sets the screen lock to PIN `1111`, walks the
+  Settings enrollment (about 25 s per emulator) and keeps the screen on.
+  After a cold boot the emulator is locked until the PIN is entered;
+  deploy enters it before installing. Five failed touches lock
+  biometrics for 30 seconds.
 
 An Android emulator is found by its port, and after a reboot another
 emulator (your own, say) can hold a squad's port. simsquad acts on an
@@ -189,6 +212,13 @@ to the PID its record holds (teardown deletes the AVD only after), and only
 while that process's arguments still name the squad's AVD and port (`-avd
 <avd> -port <port>`): after a reboot the PID can belong to another emulator
 or a colima, lima or UTM qemu VM, which simsquad never signals.
+
+When mobilecli 1.0.27 or newer is on PATH, `deploy` also installs and
+starts its iOS agent (an XCTest runner) on every ready simulator, so a
+worker's first command answers at once. Cold, that is about a minute per
+simulator, run in parallel (a download from GitHub, then a first screen
+read); on a simulator that has it, about a second. A failure only warns:
+mobilecli installs the agent on first use. Android needs no agent.
 
 `deploy` exit codes: `0` = all devices ready · `2` = mixed (some ready, some
 errored) · `1` = none ready / bad args / build failed. Only the deployed
@@ -263,7 +293,7 @@ simsquad skill status > skill-status.json
   "skill_contract": 2,
   "binary_contract": 2,
   "in_sync": true,
-  "mobilecli": { "found": true, "version": "1.0.13", "minimum": "1.0.13", "meets_minimum": true }
+  "mobilecli": { "found": true, "version": "1.0.27", "minimum": "1.0.27", "meets_minimum": true }
 }
 ```
 
@@ -274,7 +304,7 @@ simsquad skill status > skill-status.json
 - Newer skills: exit `1`, so a skill never calls commands this simsquad
   doesn't have. Upgrade simsquad.
 - `mobilecli` is looked up on `PATH` and its version compared with the
-  minimum simsquad was tested with (1.0.13). If you installed simsquad with
+  minimum simsquad was tested with (1.0.27). If you installed simsquad with
   `go install`, install that mobilecli version or newer yourself.
 
 ## Test runs
@@ -427,8 +457,8 @@ Run `simsquad equip` for an interactive setup wizard, or copy
 [`simsquad.toml.example`](simsquad.toml.example) and edit. See that file for the
 full annotated schema (`[project]`, `[context]`, `[secrets]`, `[agent]`,
 `[[ios.sims]]`, `[[android.sims]]`, `[device_sets.<name>]`). equip rewrites
-both files on save but keeps every `[context]` key, device set and
-`[agent]` value in the file it came from, so values you keep in
+both files on save but keeps every `[context]` key, device set,
+`[agent]` value and `[project] biometrics` in the file it came from, so values you keep in
 `simsquad.local.toml` stay out of git. Put credentials in `[secrets]`,
 which equip always writes to the local file.
 
@@ -593,6 +623,11 @@ keep `derived/`.
   custom `buildDir` or `projectDir` in the Gradle settings isn't followed.
 - **Physical Android devices** are claimed by adb serial; simsquad never
   deletes a physical device, only uninstalls the app on teardown.
+- **Android fingerprint enrollment drives the Settings screens.** It
+  reads their layout, not their text, so the language doesn't matter, but
+  a Settings redesign can break it (checked on Android 16 / API 36.1).
+  It stops mobilecli's on-device server for the moment, since only one
+  tool can read the screen; mobilecli starts it again on its next command.
 
 ## Documentation
 

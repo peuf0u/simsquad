@@ -2,6 +2,8 @@ package ios
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -106,9 +108,9 @@ func TestInstalldListed(t *testing.T) {
 	}
 }
 
-// With --window, each ready device this deploy touched is shown in
-// Simulator.app; a failed open is only a warning (issue #33).
-func TestShowInSimulator(t *testing.T) {
+// With --window, each ready device this deploy touched is shown in Device
+// Hub through its devices:// link; a failed open is only a warning (issue #33).
+func TestShowInDeviceHub(t *testing.T) {
 	t.Parallel()
 
 	devices := []contract.Device{
@@ -118,21 +120,79 @@ func TestShowInSimulator(t *testing.T) {
 		{Name: "d", UDID: "UDID-D", Status: contract.StatusReady},
 	}
 	var calls []string
-	failed := showInSimulator(devices, func(name string, args []string) error {
+	failed := showInDeviceHub(devices, func(name string, args []string) error {
 		calls = append(calls, name+" "+strings.Join(args, " "))
-		if args[len(args)-1] == "UDID-D" {
+		if strings.HasSuffix(args[len(args)-1], "UDID-D") {
 			return errors.New("open failed")
 		}
 		return nil
 	})
 	want := []string{
-		"open -a Simulator --args -CurrentDeviceUDID UDID-A",
-		"open -a Simulator --args -CurrentDeviceUDID UDID-D",
+		"open devices://device/open?id=UDID-A",
+		"open devices://device/open?id=UDID-D",
 	}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("calls = %q, want %q", calls, want)
 	}
 	if len(failed) != 1 || failed[0].udid != "UDID-D" {
 		t.Fatalf("failed = %+v, want UDID-D only", failed)
+	}
+}
+
+// wipeContainer empties an app the way `idb file rm` did: Documents, Library
+// and tmp go, the container's own files stay, and a second wipe is a no-op.
+func TestWipeContainer(t *testing.T) {
+	t.Parallel()
+
+	container := filepath.Join(t.TempDir(), "UDID", "data", "Containers", "Data", "Application", "APP-UUID")
+	for _, f := range []string{
+		"Documents/session.json",
+		"Library/Preferences/com.example.myapp.plist",
+		"tmp/upload.part",
+		"SystemData/keep.txt",
+		".com.apple.mobile_container_manager.metadata.plist",
+	} {
+		p := filepath.Join(container, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for round := 1; round <= 2; round++ {
+		if err := wipeContainer(container); err != nil {
+			t.Fatalf("wipe %d: %v", round, err)
+		}
+	}
+	for _, gone := range []string{"Documents", "Library", "tmp"} {
+		if _, err := os.Stat(filepath.Join(container, gone)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s still there (err %v)", gone, err)
+		}
+	}
+	for _, kept := range []string{"SystemData/keep.txt", ".com.apple.mobile_container_manager.metadata.plist"} {
+		if _, err := os.Stat(filepath.Join(container, kept)); err != nil {
+			t.Errorf("%s was deleted: %v", kept, err)
+		}
+	}
+}
+
+// Odd simctl output must never become a delete relative to the working
+// directory or above an app's own container.
+func TestWipeContainerRefusesNonContainerPaths(t *testing.T) {
+	t.Parallel()
+
+	for _, p := range []string{
+		"",
+		"Containers/Data/Application/APP",
+		"/",
+		"/Users/me/Library",
+		"/Users/me/data/Containers/Data/Application",
+		"/Users/me/data/Containers/Data/Application/",
+	} {
+		if err := wipeContainer(p); err == nil {
+			t.Errorf("wipeContainer(%q) = nil, want a refusal", p)
+		}
 	}
 }
