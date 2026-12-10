@@ -110,8 +110,10 @@ mobilecli apps launch --device "$MOBILE" "$BUNDLE"
 - `io text` types into the focused field.
 - Look at a screenshot when the dump alone leaves you unsure.
 
-Your device's squad, app and other devices belong to the test run: install,
-deploy and dismiss stay with the orchestrator.
+Your device's squad, app and other devices belong to the test run:
+installing the app, deploy and dismiss stay with the orchestrator.
+mobilecli's own agent is yours to install when mobilecli asks for it (see
+"iOS quirks").
 
 ## Scenarios
 

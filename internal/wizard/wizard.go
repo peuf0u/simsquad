@@ -74,16 +74,22 @@ type wizardState struct {
 	androidSpec []contract.AndroidSpec
 	// deviceSets are the named device sets, sorted by name.
 	deviceSets []deviceSet
-	// projectAgent / localAgent are the raw [agent] tables of each file.
-	// The wizard doesn't edit them, but it rewrites both files wholesale, so
-	// it carries each table back into the file it came from (a local
-	// worker_model must not leak into the committed simsquad.toml).
-	projectAgent map[string]any
-	localAgent   map[string]any
-	// projectBiometrics / localBiometrics are each file's
-	// [project].biometrics, carried back the same way.
-	projectBiometrics bool
-	localBiometrics   bool
+	// projectKept / localKept are each file's settings the wizard doesn't
+	// edit. It rewrites both files wholesale, so it writes each back into
+	// the file it came from (a local worker_model must not leak into the
+	// committed simsquad.toml).
+	projectKept keptSettings
+	localKept   keptSettings
+}
+
+// keptSettings are one config file's settings the wizard carries through a
+// save without editing them.
+type keptSettings struct {
+	// agent is the raw [agent] table.
+	agent map[string]any
+	// biometrics is [project].biometrics, nil when the file doesn't set
+	// it. A local false that overrides a committed true must survive.
+	biometrics *bool
 }
 
 var dottedAndroidImageRx = regexp.MustCompile(`;android-\d+\.\d+;`)
@@ -204,32 +210,39 @@ func loadState(configDir string, hasConfig bool) (wizardState, error) {
 	state.iosSpecs = cfg.IOSSpecs()
 	state.androidSpec = cfg.AndroidSpecs()
 	state.deviceSets = loadDeviceSets(cfg)
-	state.projectAgent, state.projectBiometrics, err = readCarried(filepath.Join(configDir, config.ProjectFile))
-	if err != nil {
+	if state.projectKept, err = readKeptSettings(filepath.Join(configDir, config.ProjectFile)); err != nil {
 		return wizardState{}, err
 	}
-	state.localAgent, state.localBiometrics, err = readCarried(filepath.Join(configDir, config.LocalFile))
-	if err != nil {
+	if state.localKept, err = readKeptSettings(filepath.Join(configDir, config.LocalFile)); err != nil {
 		return wizardState{}, err
 	}
 	return state, nil
 }
 
-// readCarried returns the settings of one TOML file the wizard doesn't
-// edit: its [agent] table (nil when absent) and [project].biometrics. A
-// missing file has neither.
-func readCarried(path string) (agent map[string]any, biometrics bool, err error) {
+// readKeptSettings reads the settings of one TOML file the wizard doesn't
+// edit. A missing file has none.
+func readKeptSettings(path string) (keptSettings, error) {
 	var doc map[string]any
 	if _, err := toml.DecodeFile(path, &doc); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
+			return keptSettings{}, nil
 		}
-		return nil, false, fmt.Errorf("equip: parse %s: %w", filepath.Base(path), err)
+		return keptSettings{}, fmt.Errorf("equip: parse %s: %w", filepath.Base(path), err)
 	}
-	agent, _ = doc["agent"].(map[string]any)
+	var kept keptSettings
+	kept.agent, _ = doc["agent"].(map[string]any)
 	project, _ := doc["project"].(map[string]any)
-	biometrics, _ = project["biometrics"].(bool)
-	return agent, biometrics, nil
+	if b, ok := project["biometrics"].(bool); ok {
+		kept.biometrics = &b
+	}
+	return kept, nil
+}
+
+// writeBiometrics writes a kept [project].biometrics line, if the file had one.
+func writeBiometrics(b *strings.Builder, biometrics *bool) {
+	if biometrics != nil {
+		b.WriteString("biometrics = " + strconv.FormatBool(*biometrics) + "\n")
+	}
 }
 
 // renderAgentTable encodes a preserved [agent] table, preceded by a blank
@@ -605,12 +618,10 @@ func renderProjectTOML(state wizardState) (string, error) {
 	b.WriteString("[project]\n")
 	b.WriteString("ios_scheme = " + tomlQuote(state.iosScheme) + "\n")
 	b.WriteString("android_gradle_task = " + tomlQuote(state.gradleTask) + "\n")
-	if state.projectBiometrics {
-		b.WriteString("biometrics = true\n")
-	}
+	writeBiometrics(&b, state.projectKept.biometrics)
 	shared, _ := splitContext(state)
 	renderStringTable(&b, "context", shared)
-	agent, err := renderAgentTable(state.projectAgent)
+	agent, err := renderAgentTable(state.projectKept.agent)
 	if err != nil {
 		return "", err
 	}
@@ -645,13 +656,11 @@ func renderLocalTOML(state wizardState) (string, error) {
 	b.WriteString("[project]\n")
 	b.WriteString("ios_repo = " + tomlQuote(state.iosRepo) + "\n")
 	b.WriteString("android_repo = " + tomlQuote(state.androidRepo) + "\n")
-	if state.localBiometrics {
-		b.WriteString("biometrics = true\n")
-	}
+	writeBiometrics(&b, state.localKept.biometrics)
 	_, local := splitContext(state)
 	renderStringTable(&b, "context", local)
 	renderStringTable(&b, "secrets", state.secrets)
-	agent, err := renderAgentTable(state.localAgent)
+	agent, err := renderAgentTable(state.localKept.agent)
 	if err != nil {
 		return "", err
 	}

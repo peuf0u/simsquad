@@ -225,7 +225,8 @@ func TestSkillInstallWritesWorkerPermissionsForClaudeAndCodex(t *testing.T) {
 		"Bash(simsquad reset:*)",
 		"Bash(simsquad run validate:*)",
 		"Bash(simsquad devices:*)",
-		"Bash(simsquad biometrics:*)",
+		"Bash(simsquad biometrics match:*)",
+		"Bash(simsquad biometrics fail:*)",
 		"Edit(.simsquad/runs/**)",
 	}
 	if strings.Join(settings.Permissions.Allow, "|") != strings.Join(wantAllow, "|") {
@@ -238,14 +239,15 @@ func TestSkillInstallWritesWorkerPermissionsForClaudeAndCodex(t *testing.T) {
 		`prefix_rule(pattern = ["simsquad", "reset"], decision = "allow")`,
 		`prefix_rule(pattern = ["simsquad", "run", "validate"], decision = "allow")`,
 		`prefix_rule(pattern = ["simsquad", "devices"], decision = "allow")`,
-		`prefix_rule(pattern = ["simsquad", "biometrics"], decision = "allow")`,
+		`prefix_rule(pattern = ["simsquad", "biometrics", "match"], decision = "allow")`,
+		`prefix_rule(pattern = ["simsquad", "biometrics", "fail"], decision = "allow")`,
 	} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("codex rules lack %s:\n%s", want, rules)
 		}
 	}
-	if n := strings.Count(rules, "prefix_rule("); n != 5 {
-		t.Errorf("codex rules allow %d commands, want only mobilecli, simsquad reset, simsquad run validate, simsquad devices and simsquad biometrics:\n%s", n, rules)
+	if n := strings.Count(rules, "prefix_rule("); n != 6 {
+		t.Errorf("codex rules allow %d commands, want only mobilecli, simsquad reset, simsquad run validate, simsquad devices and simsquad biometrics match and fail:\n%s", n, rules)
 	}
 	for _, want := range []string{".claude/settings.json", ".codex/rules/simsquad.rules"} {
 		if !contains(got.Files, want) {

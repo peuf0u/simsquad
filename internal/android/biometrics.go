@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peuf0u/simsquad/internal/progress"
 	"github.com/peuf0u/simsquad/internal/util"
 )
 
@@ -160,6 +161,21 @@ func UnlockScreen(serial string) error {
 		}
 	}
 	return fmt.Errorf("the lock screen did not unlock with PIN %s", ScreenPIN)
+}
+
+// unlockEnrolled unlocks an emulator with a fingerprint enrolled after a
+// cold boot. Enrollment set ScreenPIN, so the boot comes up on the lock
+// screen, and Android keeps app data locked until the first unlock. Any
+// other emulator is left alone: its lock, if any, isn't simsquad's, and
+// typing the PIN there would spend one of its owner's unlock attempts. A
+// failure only warns; the device boots as it did before enrollment existed.
+func unlockEnrolled(serial string, logger *progress.Logger) {
+	if n, err := fingerprints(serial); err != nil || n == 0 {
+		return
+	}
+	if err := UnlockScreen(serial); err != nil && logger != nil {
+		logger.Warn("reuse-boot: unlock", progress.F("id", serial), progress.F("error", err.Error()))
+	}
 }
 
 // setScreenPIN sets ScreenPIN as the screen lock, or accepts a lock that

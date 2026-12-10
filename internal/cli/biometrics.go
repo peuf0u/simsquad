@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -40,8 +39,10 @@ func newBiometricsCmd() *cobra.Command {
 			"  match   answers the app's biometric prompt as the enrolled user.\n" +
 			"  fail    answers it as someone else. Android locks biometrics for\n" +
 			"          30 s after five failures.\n\n" +
-			"Restrict to specific devices with --device (repeatable); the default is\n" +
-			"every ready device. Physical devices are skipped: their sensors can't be\n" +
+			"Restrict to specific devices with --device (repeatable); enroll\n" +
+			"defaults to every ready device. match and fail need --device: a prompt\n" +
+			"is on one device's screen, and in a test run the other devices are\n" +
+			"other workers'. Physical devices are skipped: their sensors can't be\n" +
 			"faked. Emits the device ids acted on as JSON; exits 0 when every device\n" +
 			"succeeded, 2 when some failed, 1 when all failed.",
 		Example: "  simsquad biometrics match --name qa-myapp --device emulator-5554",
@@ -56,6 +57,9 @@ func newBiometricsCmd() *cobra.Command {
 }
 
 func runBiometrics(cmd *cobra.Command, action, name string, only []string) error {
+	if action != bioEnroll && len(only) == 0 {
+		return fmt.Errorf("biometrics: %s needs --device: name the device showing the prompt", action)
+	}
 	rec, devices, err := readySquadDevices("biometrics", name, only)
 	if err != nil {
 		return err
@@ -126,32 +130,4 @@ func withoutPhysical(devices []contract.Device, logger *progress.Logger) []contr
 		out = append(out, dev)
 	}
 	return out
-}
-
-// runOnDevices runs fn on every device at once, each as a progress step
-// named step, and returns the ids it succeeded on and the failures, both in
-// the devices' order.
-func runOnDevices(devices []contract.Device, step string, logger *progress.Logger,
-	fn func(contract.Device) error) ([]string, []deviceFailure) {
-	errs := make([]error, len(devices))
-	var wg sync.WaitGroup
-	for i, dev := range devices {
-		wg.Go(func() {
-			done := logger.Step(step, progress.F("id", dev.UDID), progress.F("platform", string(dev.Platform)))
-			errs[i] = fn(dev)
-			done(errs[i])
-		})
-	}
-	wg.Wait()
-
-	var ids []string
-	var failures []deviceFailure
-	for i, dev := range devices {
-		if errs[i] != nil {
-			failures = append(failures, deviceFailure{ID: dev.UDID, Error: errs[i].Error()})
-			continue
-		}
-		ids = append(ids, dev.UDID)
-	}
-	return ids, failures
 }

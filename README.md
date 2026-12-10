@@ -180,8 +180,9 @@ devices included; Xcode 27.2 adds a setting for what quitting does.
 app with a Face ID, Touch ID or fingerprint login: deploy enrolls a face
 or finger on every simulator and emulator, and a device it can't enroll is
 an error. Workers then answer each prompt with `simsquad biometrics match`
-or `fail` (`--device` picks theirs); `simsquad biometrics enroll` does a
-squad deployed without it. Physical devices are skipped. Each platform
+or `fail` with `--device`, which those two need: a prompt is on one
+device's screen. `simsquad biometrics enroll` does a
+squad deployed without it, and workers aren't allowed to run it. Physical devices are skipped. Each platform
 needs something extra:
 
 - **iOS**: an iOS simulator forgets the enrollment when it shuts down;
@@ -193,7 +194,9 @@ needs something extra:
   lock, so simsquad sets the screen lock to PIN `1111`, walks the
   Settings enrollment (about 25 s per emulator) and keeps the screen on.
   After a cold boot the emulator is locked until the PIN is entered;
-  deploy enters it before installing. Five failed touches lock
+  deploy enters it before installing, only on an emulator with a
+  fingerprint enrolled, so it never types into a lock that isn't
+  simsquad's. Five failed touches lock
   biometrics for 30 seconds.
 
 An Android emulator is found by its port, and after a reboot another
@@ -215,10 +218,12 @@ or a colima, lima or UTM qemu VM, which simsquad never signals.
 
 When mobilecli 1.0.27 or newer is on PATH, `deploy` also installs and
 starts its iOS agent (an XCTest runner) on every ready simulator, so a
-worker's first command answers at once. Cold, that is about a minute per
-simulator, run in parallel (a download from GitHub, then a first screen
-read); on a simulator that has it, about a second. A failure only warns:
-mobilecli installs the agent on first use. Android needs no agent.
+worker's first command answers at once. Cold, that is about a minute and a
+half per simulator, run in parallel (a download from GitHub, then a first screen
+read); on a simulator that has it, about a second. A failure only warns,
+and a worker installs the agent itself when mobilecli asks for it. Without
+mobilecli, or with an older one, deploy skips this step and says so.
+Android needs no agent.
 
 `deploy` exit codes: `0` = all devices ready · `2` = mixed (some ready, some
 errored) · `1` = none ready / bad args / build failed. Only the deployed
@@ -255,8 +260,9 @@ It writes:
   `--dir <dir>` writes the skills there instead, for other agent tools, and
   makes no `.claude/skills` links.
 - `.claude/settings.json`: allows `mobilecli`, `simsquad reset`,
-  `simsquad run validate` and writes under `.simsquad/runs/`, so headless
-  workers never wait on a prompt. Existing
+  `simsquad run validate`, `simsquad devices`, `simsquad biometrics match`
+  and `fail`, and writes under `.simsquad/runs/`, so headless workers never
+  wait on a prompt. Existing
   settings are kept; the entries are merged in.
 - `.codex/rules/simsquad.rules`: the same command allowances for Codex.
 - A `.simsquad/` line in `.gitignore`, added once.
@@ -290,8 +296,8 @@ simsquad skill status > skill-status.json
 ```json
 {
   "installed": true,
-  "skill_contract": 2,
-  "binary_contract": 2,
+  "skill_contract": 5,
+  "binary_contract": 5,
   "in_sync": true,
   "mobilecli": { "found": true, "version": "1.0.27", "minimum": "1.0.27", "meets_minimum": true }
 }

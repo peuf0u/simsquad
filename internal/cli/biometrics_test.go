@@ -74,11 +74,11 @@ func seedBiometricsSquad(t *testing.T) {
 
 func TestBiometricsActsOnReadySimulatorsAndEmulators(t *testing.T) {
 	seedBiometricsSquad(t)
-	got, calls, code, err := biometricsCLI(t, nil, "match", "--name", "s")
+	got, calls, code, err := biometricsCLI(t, nil, "enroll", "--name", "s")
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)
 	}
-	want := map[string]any{"name": "s", "action": "match", "devices": []any{"ios-old-0", "emulator-5554"}}
+	want := map[string]any{"name": "s", "action": "enroll", "devices": []any{"ios-old-0", "emulator-5554"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("stdout = %v, want %v", got, want)
 	}
@@ -102,7 +102,9 @@ func TestBiometricsDeviceAndExitCodes(t *testing.T) {
 		{"no action", nil, []string{"--name", "s"}, -1, "accepts 1 arg"},
 		{"unknown device", nil, []string{"match", "--name", "s", "--device", "emulator-9999"}, -1, "not in squad"},
 		{"only a physical device", nil, []string{"match", "--name", "s", "--device", "R5CT1234"}, -1, "no simulator or emulator"},
-		{"unknown squad", nil, []string{"match", "--name", "nope"}, -1, "no squad named"},
+		{"unknown squad", nil, []string{"enroll", "--name", "nope"}, -1, "no squad named"},
+		{"match without a device", nil, []string{"match", "--name", "s"}, -1, "match needs --device"},
+		{"fail without a device", nil, []string{"fail", "--name", "s"}, -1, "fail needs --device"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

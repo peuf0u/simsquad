@@ -189,29 +189,29 @@ type deployOpts struct {
 // or adb. Production uses the real packages; the in-process CLI tests swap in
 // fakes so the reuse, merge and exit-code rules run without a simulator.
 type deployOps struct {
-	iosDestination       func(deviceType, runtime, tag string) (string, bool, error)
-	deleteIosDestination func(udid string) error
-	iosBuild             func(ios.BuildOptions) (ios.BuildResult, error)
-	androidBuild         func(android.BuildOptions) (android.BuildResult, error)
-	iosProvision         func(ios.ProvisionInput) []contract.Device
-	androidProvision     func(android.ProvisionInput) android.ProvisionResult
-	teardownDevices      func(devs []contract.Device, logger *progress.Logger)
-	enrollBiometrics     func(dev contract.Device) error
-	mobilecli            func() contract.MobilecliStatus
-	prepareMobilecli     func(dev contract.Device) error
+	iosDestination        func(deviceType, runtime, tag string) (string, bool, error)
+	deleteIosDestination  func(udid string) error
+	iosBuild              func(ios.BuildOptions) (ios.BuildResult, error)
+	androidBuild          func(android.BuildOptions) (android.BuildResult, error)
+	iosProvision          func(ios.ProvisionInput) []contract.Device
+	androidProvision      func(android.ProvisionInput) android.ProvisionResult
+	teardownDevices       func(devs []contract.Device, logger *progress.Logger)
+	enrollBiometrics      func(dev contract.Device) error
+	probeMobilecli        func() contract.MobilecliStatus
+	installMobilecliAgent func(dev contract.Device) error
 }
 
 var deployVia = deployOps{
-	iosDestination:       ios.EnsureDestinationUDID,
-	deleteIosDestination: ios.DeleteDestinationSim,
-	iosBuild:             ios.Build,
-	androidBuild:         android.Build,
-	iosProvision:         ios.Provision,
-	androidProvision:     android.Provision,
-	teardownDevices:      teardown.Devices,
-	enrollBiometrics:     func(dev contract.Device) error { return biometricsOn(dev, bioEnroll) },
-	mobilecli:            probeMobilecli,
-	prepareMobilecli:     prepareMobilecli,
+	iosDestination:        ios.EnsureDestinationUDID,
+	deleteIosDestination:  ios.DeleteDestinationSim,
+	iosBuild:              ios.Build,
+	androidBuild:          android.Build,
+	iosProvision:          ios.Provision,
+	androidProvision:      android.Provision,
+	teardownDevices:       teardown.Devices,
+	enrollBiometrics:      func(dev contract.Device) error { return biometricsOn(dev, bioEnroll) },
+	probeMobilecli:        probeMobilecli,
+	installMobilecliAgent: installMobilecliAgent,
 }
 
 // runDeploy is the deploy command entry point: build, provision, persist,
@@ -530,7 +530,7 @@ func runDeploy(cmd *cobra.Command, opts deployOpts) error {
 	if opts.biometrics || cfg.Biometrics() {
 		setUpBiometrics(logger, iosDevices, androidDevices)
 	}
-	prepareDriver(logger, iosDevices)
+	prepareMobilecliAgents(logger, iosDevices)
 
 	// Every provision path (fresh, reuse, physical) installs the app, so a
 	// ready device's ready_at is now — reuse must not keep the old stamp.
@@ -600,22 +600,9 @@ func runDeploy(cmd *cobra.Command, opts deployOpts) error {
 // it fails on becomes an error: the deploy was asked for devices that can
 // pass a biometric login. Physical devices are left as they are.
 func setUpBiometrics(logger *progress.Logger, groups ...[]contract.Device) {
-	var ready []contract.Device
-	byID := map[string]*contract.Device{}
-	for _, g := range groups {
-		for i := range g {
-			if g[i].Status == contract.StatusReady {
-				ready = append(ready, g[i])
-				byID[g[i].UDID] = &g[i]
-			}
-		}
-	}
+	ready, byID := pickReady(groups...)
 	_, failures := runOnDevices(withoutPhysical(ready, logger), "biometrics", logger, deployVia.enrollBiometrics)
-	for _, f := range failures {
-		d := byID[f.ID]
-		d.Status = contract.StatusError
-		d.ErrorMessage = "biometrics: " + f.Error
-	}
+	markFailed(byID, failures, "biometrics: ")
 }
 
 // claimOpts is what claimSquad needs to find or create a squad and decide

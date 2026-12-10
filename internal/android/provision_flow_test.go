@@ -161,8 +161,9 @@ case "$*" in
     fi
     n=0; while [ ! -e $d/up ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done; [ -e $d/up ] ;;
   "shell getprop sys.boot_completed") [ -e $d/up ] && echo 1 ;;
+  "shell dumpsys fingerprint") n=0; [ -e $d/fingerprint ] && n=1; echo "{\"prints\":[{\"id\":0,\"count\":$n}]}" ;;
   "shell dumpsys window") if [ -e $d/locked ]; then echo '    isKeyguardShowing=true'; else echo '    isKeyguardShowing=false'; fi ;;
-  "shell input keyevent KEYCODE_ENTER") echo "adb $*" >> $d/log; rm -f $d/locked ;;
+  "shell input keyevent KEYCODE_ENTER") echo "adb $*" >> $d/log; [ -e $d/wrongpin ] || rm -f $d/locked ;;
   *) echo "adb $*" >> $d/log ;;
 esac
 `)
@@ -326,26 +327,42 @@ func TestReuseBootsAnUnreachableEmulatorHeadlessWithoutWindow(t *testing.T) {
 	}
 }
 
-// An emulator with a fingerprint enrolled has a PIN, so a cold boot comes up
-// on the lock screen; reuse unlocks it with the PIN before installing.
-func TestReuseBootUnlocksTheLockScreen(t *testing.T) {
-	f := newFakeSDK(t, false, "hw.keyboard=no\n")
-	f.touch(t, "locked")
-
-	dev := reprovisionExistingOne(reusedEmulator(false), ProvisionInput{
-		APKPath: "/app.apk", BundleID: "com.example", PreserveData: true,
-	})
-	if dev.Status != contract.StatusReady {
-		t.Fatalf("status = %s (%s), want ready", dev.Status, dev.ErrorMessage)
-	}
-	want := "emulator " + strings.Join(emulatorArgs(flowAVD, 5556, false, false), " ") + "\n" +
-		"adb shell input keyevent KEYCODE_WAKEUP\n" +
+// An emulator with a fingerprint enrolled has simsquad's PIN, so a cold
+// boot comes up on the lock screen; reuse unlocks it with the PIN before
+// installing. One without a fingerprint is left alone, locked or not: its
+// lock isn't simsquad's. A PIN that doesn't unlock only warns.
+func TestReuseBootUnlocksOnlyEnrolledEmulators(t *testing.T) {
+	boot := "emulator " + strings.Join(emulatorArgs(flowAVD, 5556, false, false), " ") + "\n"
+	unlock := "adb shell input keyevent KEYCODE_WAKEUP\n" +
 		"adb shell wm dismiss-keyguard\n" +
 		"adb shell input text " + ScreenPIN + "\n" +
-		"adb shell input keyevent KEYCODE_ENTER\n" +
-		"adb install -r -t /app.apk\n"
-	if got := f.calls(t); got != want {
-		t.Fatalf("calls =\n%s\nwant\n%s", got, want)
+		"adb shell input keyevent KEYCODE_ENTER\n"
+	install := "adb install -r -t /app.apk\n"
+	cases := []struct {
+		name  string
+		files []string
+		want  string
+	}{
+		{"enrolled", []string{"locked", "fingerprint"}, boot + unlock + install},
+		{"not enrolled", []string{"locked"}, boot + install},
+		{"wrong PIN", []string{"locked", "fingerprint", "wrongpin"}, boot + unlock + install},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeSDK(t, false, "hw.keyboard=no\n")
+			for _, file := range c.files {
+				f.touch(t, file)
+			}
+			dev := reprovisionExistingOne(reusedEmulator(false), ProvisionInput{
+				APKPath: "/app.apk", BundleID: "com.example", PreserveData: true,
+			})
+			if dev.Status != contract.StatusReady {
+				t.Fatalf("status = %s (%s), want ready", dev.Status, dev.ErrorMessage)
+			}
+			if got := f.calls(t); got != c.want {
+				t.Fatalf("calls =\n%s\nwant\n%s", got, c.want)
+			}
+		})
 	}
 }
 

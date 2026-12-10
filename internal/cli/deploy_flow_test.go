@@ -196,8 +196,8 @@ func installFakeDeploy(t *testing.T) *fakeDeploy {
 			f.enrolled = append(f.enrolled, dev.UDID)
 			return nil
 		},
-		mobilecli: func() contract.MobilecliStatus { return f.mobilecliStatus },
-		prepareMobilecli: func(dev contract.Device) error {
+		probeMobilecli: func() contract.MobilecliStatus { return f.mobilecliStatus },
+		installMobilecliAgent: func(dev contract.Device) error {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if err := f.prepareErr[dev.UDID]; err != nil {
@@ -1421,7 +1421,9 @@ func TestDeployBiometricsFailureMarksDevice(t *testing.T) {
 }
 
 // Deploy readies mobilecli's iOS agent when mobilecli is on PATH and new
-// enough, on iOS devices only; a failure only warns.
+// enough, on iOS devices only. Nothing about it fails a device: as an
+// error, a simulator whose agent install failed would make the next deploy
+// refuse the squad, or get a squad this deploy created deleted.
 func TestDeployPreparesMobilecliOnIOS(t *testing.T) {
 	ok := contract.MobilecliStatus{Found: true, Version: "1.0.27", Minimum: mobilecliMinimum, MeetsMinimum: true}
 	old := contract.MobilecliStatus{Found: true, Version: "1.0.13", Minimum: mobilecliMinimum}
@@ -1434,7 +1436,7 @@ func TestDeployPreparesMobilecliOnIOS(t *testing.T) {
 		{"not on PATH", contract.MobilecliStatus{}, nil, nil},
 		{"too old", old, nil, nil},
 		{"ready", ok, nil, []string{"ios-new-0"}},
-		{"fails", ok, map[string]error{"ios-new-0": errors.New("agent install: no network")}, nil},
+		{"fails", ok, map[string]error{"ios-new-0": errors.New("install: no network")}, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1443,7 +1445,7 @@ func TestDeployPreparesMobilecliOnIOS(t *testing.T) {
 			f.mobilecliStatus, f.prepareErr = c.status, c.err
 			pub, code, err := deployCLI(t, "--name", "s")
 			if err != nil || code != 0 {
-				t.Fatalf("code %d err %v, want 0: the agent never fails a device", code, err)
+				t.Fatalf("code %d err %v, want 0", code, err)
 			}
 			if !slices.Equal(f.prepared, c.want) {
 				t.Fatalf("prepared %v, want %v", f.prepared, c.want)

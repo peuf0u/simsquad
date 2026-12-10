@@ -14,3 +14,13 @@ tap edit; the iOS helper app is downloaded by mobilecli on first use, so the
 first iOS run needs network access; and on Android mobilecli holds the
 device's only UiAutomation connection, so no other UI-automation tool may
 run alongside it.
+
+**Update, 2026-12:** two of those costs changed.
+- `deploy` now installs mobilecli's iOS agent on each simulator itself
+  (mobilecli 1.0.27 doesn't reliably do it on first use, issue #43), so
+  deploy, not the first worker, needs the network.
+- Fingerprint enrollment on Android (`deploy --biometrics`,
+  `simsquad biometrics enroll`) is the one exception to "no other
+  UI-automation tool": it stops mobilecli's on-device server and reads the
+  Settings screens with `uiautomator` while no worker runs. mobilecli starts
+  its server again on its next command.

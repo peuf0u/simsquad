@@ -232,7 +232,7 @@ Then start one worker per device, all at once. For each device, with
      -- claude -p "Read $RUN_DIR/workers/$DEVICE_ID/prompt.md and follow it." \
      --add-dir "$SKILL_DIR" --add-dir "$NOTES_DIR" \
      --allowedTools "Bash(mobilecli:*)" "Bash(simsquad reset:*)" "Bash(simsquad run validate:*)" \
-     "Bash(simsquad devices:*)" "Bash(simsquad biometrics:*)" \
+     "Bash(simsquad devices:*)" "Bash(simsquad biometrics match:*)" "Bash(simsquad biometrics fail:*)" \
      "Edit(/$RUN_DIR/**)" \
      --model "$WORKER_MODEL"
    ```
@@ -243,8 +243,9 @@ Then start one worker per device, all at once. For each device, with
 
    - `"Bash(simsquad devices:*)"` lets the worker fetch a `<secret>`
      context value with `simsquad devices --reveal` to log in.
-   - `"Bash(simsquad biometrics:*)"` lets it answer a Face ID or
-     fingerprint prompt.
+   - The two `simsquad biometrics` rules let it answer a Face ID or
+     fingerprint prompt, and nothing more: `enroll` sets an Android
+     screen lock and belongs to deploy.
    - `--add-dir` lets the worker read `worker.md` and the app notes
      wherever they live. Leave out `--add-dir "$NOTES_DIR"` when there is
      no `NOTES_DIR`.

@@ -10,7 +10,6 @@ import (
 	"github.com/peuf0u/simsquad/internal/contract"
 	"github.com/peuf0u/simsquad/internal/ios"
 	"github.com/peuf0u/simsquad/internal/progress"
-	"github.com/peuf0u/simsquad/internal/state"
 )
 
 func newResetCmd() *cobra.Command {
@@ -39,13 +38,6 @@ func newResetCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&devices, "device", nil, "restrict to a device id (repeatable; default all ready)")
 	_ = cmd.MarkFlagRequired("name")
 	return cmd
-}
-
-// deviceFailure is one device's error in the JSON of a command that acts on
-// several devices (reset, biometrics).
-type deviceFailure struct {
-	ID    string `json:"id"`
-	Error string `json:"error"`
 }
 
 func runReset(cmd *cobra.Command, name string, only []string) error {
@@ -90,60 +82,6 @@ func runReset(cmd *cobra.Command, name string, only []string) error {
 		out["errors"] = failures
 	}
 	return writeJSON(cmd, out)
-}
-
-// readySquadDevices loads the named squad and returns its ready devices, or
-// those of them only names. An id in only that isn't in the squad is an
-// error, so a typo fails loudly instead of acting on nothing, and so is a
-// selection with no ready device. verb prefixes the errors.
-func readySquadDevices(verb, name string, only []string) (*contract.SquadRecord, []contract.Device, error) {
-	if name == "" {
-		return nil, nil, fmt.Errorf("%s: --name is required", verb)
-	}
-	name = canonName(name)
-	entry, ok, err := state.FindSquad(name)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%s: lookup squad: %w", verb, err)
-	}
-	if !ok {
-		return nil, nil, fmt.Errorf("%s: no squad named %q", verb, name)
-	}
-	rec, err := state.LoadRecord(entry.Name)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%s: load record %s: %w", verb, entry.Name, err)
-	}
-	if rec == nil {
-		return nil, nil, fmt.Errorf("%s: no state file for squad %s", verb, entry.Name)
-	}
-
-	want := map[string]bool{}
-	for _, id := range only {
-		want[id] = true
-	}
-	known := map[string]bool{}
-	for _, dev := range rec.Devices {
-		known[dev.UDID] = true
-	}
-	for _, id := range only {
-		if !known[id] {
-			return nil, nil, fmt.Errorf("%s: device %q is not in squad %s", verb, id, entry.Name)
-		}
-	}
-
-	var devices []contract.Device
-	for _, dev := range rec.Devices {
-		if dev.Status != contract.StatusReady || dev.UDID == "" {
-			continue
-		}
-		if len(want) > 0 && !want[dev.UDID] {
-			continue
-		}
-		devices = append(devices, dev)
-	}
-	if len(devices) == 0 {
-		return nil, nil, fmt.Errorf("%s: squad %s has no ready devices to act on", verb, entry.Name)
-	}
-	return rec, devices, nil
 }
 
 // resetAPKSet returns the APK set reset installs again on an Android device

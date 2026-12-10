@@ -133,7 +133,9 @@ type openFailure struct {
 // doesn't document the URL (Expo and mobilecli use it); it was checked
 // against Xcode 27.2. Device Hub shows only iOS 17+ simulators. Failures
 // (an older Xcode without Device Hub, say) are returned for a warning: the
-// device is still ready, only not on screen.
+// device is still ready, only not on screen. Landmine #2 (CLAUDE.md): on
+// Xcode 27.0, quitting Device Hub shuts down every booted simulator, squad
+// devices included, so simsquad opens it and never quits it.
 func showInDeviceHub(devices []contract.Device, run func(name string, args []string) error) []openFailure {
 	var failed []openFailure
 	for _, d := range devices {
@@ -409,7 +411,8 @@ func waitForInstalld(udid string, timeout, poll time.Duration, probe installdPro
 	return false
 }
 
-// install uses `simctl install`, the one installer simsquad uses.
+// install uses `simctl install`: idb's installer failed on Apple Silicon
+// (the arm64 idb-install bug), and simsquad has since dropped idb.
 func install(udid, appPath string) error {
 	r, err := util.Run("xcrun", []string{"simctl", "install", udid, appPath}, util.RunOpts{})
 	if err != nil {
@@ -435,8 +438,8 @@ func ResetApp(udid, bundle string) error {
 	return wipe(udid, bundle)
 }
 
-// wipe deletes the app's Documents, Library and tmp folders so a returning
-// slot looks virgin to the next test run. A simulator app's data container
+// wipe deletes the app's Documents, Library and tmp folders so a reused
+// device looks virgin to the next test run. A simulator app's data container
 // is a plain folder on the Mac: simctl get_app_container names it and the
 // folders are deleted here, which is what `idb file rm` did before simsquad
 // dropped idb.
